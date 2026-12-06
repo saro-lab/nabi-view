@@ -264,7 +264,7 @@ impl Viewer {
         ui.hyperlink_to(env!("CARGO_PKG_HOMEPAGE"), env!("CARGO_PKG_HOMEPAGE"));
         ui.hyperlink_to(
             tr("privacy-policy-english"),
-            "https://lab.saro.me/docs/nabi-view/privacy",
+            "https://lab.saro.me/docs/nabi-view/privacy/",
         );
         ui.add_space(12.);
         ui.separator();
