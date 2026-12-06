@@ -1,0 +1,1 @@
+Synthetic 1×1 RGB `1.png`, test password `fixture`. ZIP 9.5.1 produced AES-256 and ZipCrypto samples. sevenz-rust2 0.25.0 produced AES-256/LZMA2 samples with encrypted headers or file data. Static fixtures test Apple's plaintext-only readers.
