@@ -512,7 +512,7 @@ impl Viewer {
         let app_icon = load_icon("nabi-app-icon", crate::app::APP_ICON_PNG);
         let toolbar_icon = load_icon(
             "nabi-toolbar-icon",
-            include_bytes!("../../../assets/icons/nabi-toolbar.png"),
+            include_bytes!("../../assets/icons/nabi-toolbar.png"),
         );
         let mut app = Self {
             reserved_regions: Vec::new(),

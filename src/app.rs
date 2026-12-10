@@ -13,9 +13,9 @@ use std::path::Path;
 use std::path::PathBuf;
 
 #[cfg(target_os = "windows")]
-pub(crate) const APP_ICON_PNG: &[u8] = include_bytes!("../../platforms/windows/nabi-icon-256.png");
+pub(crate) const APP_ICON_PNG: &[u8] = include_bytes!("../platforms/windows/nabi-icon-256.png");
 #[cfg(not(target_os = "windows"))]
-pub(crate) const APP_ICON_PNG: &[u8] = include_bytes!("../../assets/icons/png/nabi-icon-256.png");
+pub(crate) const APP_ICON_PNG: &[u8] = include_bytes!("../assets/icons/png/nabi-icon-256.png");
 
 pub(crate) fn is_mobile() -> bool {
     crate::core::NATIVE_MOBILE || mobile_ui::preview_enabled()

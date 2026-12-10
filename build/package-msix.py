@@ -56,7 +56,7 @@ def validate_version(value):
 
 
 def supported_extensions():
-    source = (ROOT / "src/core/media/mod.rs").read_text(encoding="utf-8")
+    source = (ROOT / "src/core/media.rs").read_text(encoding="utf-8")
     match = re.search(r"pub const EXTENSIONS:.*?= &\[(.*?)\];", source, re.S)
     if not match:
         raise ValueError("Could not read supported image extensions")
