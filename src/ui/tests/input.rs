@@ -425,6 +425,52 @@ fn leaving_and_reentering_in_one_frame_does_not_keep_the_old_click_target() {
 }
 
 #[test]
+fn refocus_does_not_drag_from_the_previous_cursor_position() {
+    for same_frame in [true, false] {
+        let mut window = TestWindow::sample_with_modifier_gestures();
+        window.wait_for("");
+        window.draw(Some(Key::H));
+        window.draw(None);
+        let title = egui::pos2(500., 24.);
+        let canvas = egui::pos2(540., 380.);
+        window.click(title);
+        window.focused = false;
+        window.draw_events(vec![Event::WindowFocused(false)], egui::Modifiers::NONE);
+        window.focused = true;
+        let mut events = vec![
+            Event::WindowFocused(true),
+            Event::PointerButton {
+                pos: title,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ];
+        if same_frame {
+            events.push(Event::PointerMoved(canvas));
+        }
+        window.draw_events(events, egui::Modifiers::NONE);
+        assert!(!window.started_window_drag(), "Activation moved the window");
+        if !same_frame {
+            window.pointer(canvas.x, canvas.y);
+            assert!(
+                !window.started_window_drag(),
+                "Cursor update moved the window"
+            );
+        }
+        window.draw(None);
+        assert!(
+            !window.started_window_drag(),
+            "Stationary press moved the window"
+        );
+        window.pointer(canvas.x + 10., canvas.y + 10.);
+        assert!(window.started_window_drag());
+        window.pointer(canvas.x + 20., canvas.y + 20.);
+        assert!(!window.started_window_drag());
+    }
+}
+
+#[test]
 fn refocusing_waits_for_actual_pointer_movement_on_all_window_drag_surfaces() {
     for surface in ["canvas", "chrome", "settings", "menu", "recent", "backdrop"] {
         let mut window = TestWindow::sample_with_modifier_gestures();

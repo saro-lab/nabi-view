@@ -40,7 +40,7 @@ static NSBitmapImageRep *render(NSInteger scale, NSString *iconPath, BOOL previe
     [hill fill];
 
     text(@"NABI View", 53, 30, NSFontWeightSemibold, color(0.16, 0.24, 0.21));
-    text(@"Drag to Applications to install", 99, 15, NSFontWeightRegular, color(0.39, 0.46, 0.42));
+    text(@"Drag the app to Applications to install.", 99, 15, NSFontWeightRegular, color(0.39, 0.46, 0.42));
     for (NSNumber *x in @[@180, @480]) {
         NSRect pad = NSMakeRect(x.doubleValue - 78, 158, 156, 160);
         [NSColor.whiteColor setFill];
@@ -57,7 +57,7 @@ static NSBitmapImageRep *render(NSInteger scale, NSString *iconPath, BOOL previe
     arrow.lineJoinStyle = NSLineJoinStyleRound;
     [color(0.37, 0.55, 0.44) setStroke];
     [arrow stroke];
-    text(@"나비 아이콘을 오른쪽 응용 프로그램 폴더로 드래그하세요", 366, 13, NSFontWeightRegular, color(0.34, 0.43, 0.37));
+    text(@"When copying is complete, eject the disk image.", 366, 13, NSFontWeightRegular, color(0.34, 0.43, 0.37));
 
     if (preview) {
         NSArray<NSImage *> *icons = @[

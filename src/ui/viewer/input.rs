@@ -58,20 +58,9 @@ impl Viewer {
             if pointer_gone {
                 input.events.insert(1, egui::Event::PointerGone);
             }
-            window_frame::reset_drag(ctx);
         }
-        if input.events.iter().any(|event| {
-            matches!(
-                event,
-                egui::Event::PointerButton {
-                    button: egui::PointerButton::Primary,
-                    pressed: true,
-                    ..
-                }
-            )
-        }) {
-            window_frame::reset_drag(ctx);
-        }
+        let activated = !was_focused || input.events.contains(&egui::Event::WindowFocused(true));
+        window_frame::prepare_drag(ctx, input, activated);
     }
 
     pub(super) fn library_mouse(&mut self, ctx: &egui::Context) {

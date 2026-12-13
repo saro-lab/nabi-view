@@ -7,35 +7,73 @@ const EDGE: f32 = 6.;
 const CORNER: f32 = 12.;
 const SAVE_DELAY: f64 = 0.5;
 
-fn drag_id(ctx: &egui::Context) -> egui::Id {
-    egui::Id::unique(("native-window-drag-started", ctx.viewport_id()))
+#[derive(Clone, Copy)]
+enum Drag {
+    AwaitingPosition,
+    Pressed(Pos2),
 }
 
-pub(super) fn reset_drag(ctx: &egui::Context) {
+fn drag_id(ctx: &egui::Context) -> egui::Id {
+    egui::Id::unique(("native-window-drag", ctx.viewport_id()))
+}
+
+pub(super) fn prepare_drag(ctx: &egui::Context, input: &egui::RawInput, activated: bool) {
+    use egui::Event::{PointerButton, PointerGone, PointerMoved, WindowFocused};
+
     let id = drag_id(ctx);
-    ctx.data_mut(|data| data.remove::<bool>(id));
+    let mut positioned = !activated;
+    ctx.data_mut(|data| {
+        if !input.focused {
+            data.remove::<Drag>(id);
+            return;
+        }
+        if activated {
+            data.remove::<Drag>(id);
+        }
+        for event in &input.events {
+            match *event {
+                PointerMoved(pos) => {
+                    positioned = true;
+                    if matches!(data.get_temp::<Drag>(id), Some(Drag::AwaitingPosition)) {
+                        data.insert_temp(id, Drag::Pressed(pos));
+                    }
+                }
+                PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    ..
+                } => {
+                    // The first press after focus returns may precede the fresh cursor position.
+                    let drag = if positioned {
+                        Drag::Pressed(pos)
+                    } else {
+                        Drag::AwaitingPosition
+                    };
+                    data.insert_temp(id, drag);
+                }
+                WindowFocused(false) | PointerGone | PointerButton { .. } => {
+                    data.remove::<Drag>(id);
+                }
+                _ => {}
+            }
+        }
+    });
 }
 
 pub(super) fn drag(ctx: &egui::Context, response: &egui::Response) {
-    if !response.is_pointer_button_down_on()
-        || !ctx.input(|i| {
-            i.focused
-                && i.pointer.primary_down()
-                && i.pointer
-                    .press_origin()
-                    .zip(i.pointer.latest_pos())
-                    .is_some_and(|(origin, position)| origin.distance_sq(position) > 0.)
-        })
-    {
+    if !response.is_pointer_button_down_on() {
         return;
     }
     let id = drag_id(ctx);
-    let started = ctx.data_mut(|data| {
-        let started = data.get_temp::<bool>(id).unwrap_or(false);
-        data.insert_temp(id, true);
-        started
-    });
-    if !started {
+    if let Some(Drag::Pressed(origin)) = ctx.data(|data| data.get_temp::<Drag>(id))
+        && ctx.input(|i| {
+            i.focused
+                && i.pointer.primary_down()
+                && i.pointer.latest_pos().is_some_and(|p| p != origin)
+        })
+    {
+        ctx.data_mut(|data| data.remove::<Drag>(id));
         ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
     }
 }
