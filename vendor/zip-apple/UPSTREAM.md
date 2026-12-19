@@ -1,7 +1,7 @@
-# zip 9.5.1 for Nabi View on Apple platforms
+# zip 9.9.0 for Nabi View on Apple platforms
 
-Source: https://crates.io/api/v1/crates/zip/9.5.1/download
-SHA-256 of the published crate: `e3476fd497ac8af5b1ec7b51acab7bef380f7e8dd8e0487595bafd839417a302`.
+Source: https://crates.io/api/v1/crates/zip/9.9.0/download
+SHA-256 of the published crate: `07db37dec4a7c468df4723fba4cadb4822d1d0f10dbea367100b6a6881b2a9c9`.
 Upstream repository: https://github.com/zip-rs/zip2
 License: MIT (see LICENSE).
 

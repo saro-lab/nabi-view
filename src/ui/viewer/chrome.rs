@@ -680,7 +680,7 @@ impl Viewer {
             .get(path)
             .or_else(|| self.pictures.get(path).map(|p| &p.handle));
         if let Some(tex) = tex {
-            let size = tex.size_vec2();
+            let size = tex.resolution_vec2();
             let ratio = (r.width() / size.x).max(r.height() / size.y);
             ui.painter().with_clip_rect(r).image(
                 tex.id(),
@@ -855,6 +855,7 @@ impl Viewer {
                 });
         }
         if let Some(focus_index) = paint.tapped {
+            self.retry_image_at(focus_index);
             if crate::app::is_mobile() && focused_pages.contains(&focus_index) {
                 self.toggle_thumbnail_check(ctx, focus_index);
             } else {

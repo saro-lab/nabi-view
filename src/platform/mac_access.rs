@@ -31,6 +31,7 @@ unsafe extern "C" {
     fn nabi_access_pick(
         path: *const c_char,
         folder: bool,
+        prompt: *const c_char,
         result: *mut *mut c_char,
         error: *mut *mut c_char,
     ) -> i32;
@@ -252,8 +253,18 @@ fn resolve_path(path: &Path, library_check: bool) -> Result<Access, String> {
 }
 pub(crate) fn pick_again(path: &Path, folder: bool) -> Result<Option<Access>, String> {
     let input = cpath(path)?;
+    let prompt = CString::new(crate::i18n::tr("source-reselect-needed"))
+        .map_err(|_| crate::i18n::tr("access-action-failed"))?;
     let (mut result, mut message) = (std::ptr::null_mut(), std::ptr::null_mut());
-    match unsafe { nabi_access_pick(input.as_ptr(), folder, &mut result, &mut message) } {
+    match unsafe {
+        nabi_access_pick(
+            input.as_ptr(),
+            folder,
+            prompt.as_ptr(),
+            &mut result,
+            &mut message,
+        )
+    } {
         0 => resolve(&take_path(result).ok_or("No document was selected.")?).map(Some),
         2 => Ok(None),
         _ => Err(error(message)),
@@ -338,6 +349,41 @@ mod tests {
         let first = photos.join("first.png");
         std::fs::write(&first, b"read only original").unwrap();
         configure(&state).unwrap();
+        let registry = state.join("macos-bookmarks.plist");
+        let selected = first.canonicalize().unwrap();
+        let key = selected
+            .to_str()
+            .unwrap()
+            .replace('&', "&amp;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;");
+        std::fs::write(
+            &registry,
+            format!(
+                r#"<plist version="1.0"><dict><key>{key}</key><dict>
+                    <key>bookmark</key><data>AA==</data>
+                    <key>resolved</key><string>{key}</string>
+                    <key>directory</key><false/>
+                </dict></dict></plist>"#
+            ),
+        )
+        .unwrap();
+        assert!(resolve(&selected).is_err());
+        let parent = selected.parent().unwrap();
+        remember(parent).unwrap();
+        let recovered = resolve(&selected).unwrap();
+        assert_eq!(
+            std::fs::read(&recovered.path).unwrap(),
+            b"read only original"
+        );
+        drop(recovered);
+        std::fs::remove_file(&selected).unwrap();
+        assert!(resolve(&selected).is_err());
+        std::os::unix::fs::symlink(&registry, &selected).unwrap();
+        assert!(resolve(&selected).is_err());
+        std::fs::remove_file(&selected).unwrap();
+        forget(parent, &[]).unwrap();
+        std::fs::write(&first, b"read only original").unwrap();
         remember(&photos).unwrap();
         assert!(has_grant(&first));
         let grant = resolve(&first).unwrap();

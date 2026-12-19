@@ -122,6 +122,7 @@ pub trait CallbackTrait: Send + Sync {
 }
 
 /// Information about the screen used for rendering.
+#[derive(Clone, Copy)]
 pub struct ScreenDescriptor {
     /// Size of the window in physical pixels.
     pub size_in_pixels: [u32; 2],
@@ -239,6 +240,10 @@ impl Default for RendererOptions {
 /// Renderer for a egui based GUI.
 pub struct Renderer {
     pipeline: wgpu::RenderPipeline,
+
+    /// Draws [`Primitive::Clear`]: overwrites the pixels inside the scissor rect with transparent
+    /// black, without blending.
+    clear_pipeline: wgpu::RenderPipeline,
 
     index_buffer: SlicedBuffer,
     vertex_buffer: SlicedBuffer,
@@ -439,7 +444,9 @@ impl Renderer {
 
                 fragment: Some(wgpu::FragmentState {
                     module: &module,
-                    entry_point: Some(if output_color_format.is_srgb() || output_color_format == wgpu::TextureFormat::Rgba16Float {
+                    entry_point: Some(if output_color_format == wgpu::TextureFormat::Rgba16Float {
+                        "fs_main_linear_framebuffer"
+                    } else if output_color_format.has_srgb_suffix() {
                         log::warn!("Detected a linear (sRGBA aware) framebuffer {output_color_format:?}. egui prefers Rgba8Unorm or Bgra8Unorm");
                         "fs_main_linear_framebuffer"
                     } else {
@@ -469,6 +476,56 @@ impl Renderer {
         )
         };
 
+        let clear_pipeline = {
+            profiling::scope!("create_clear_pipeline");
+            let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("egui_clear"),
+                source: wgpu::ShaderSource::Wgsl(Cow::Borrowed(CLEAR_WGSL)),
+            });
+            let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("egui_clear_pipeline_layout"),
+                bind_group_layouts: &[],
+                immediate_size: 0,
+            });
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("egui_clear_pipeline"),
+                layout: Some(&layout),
+                vertex: wgpu::VertexState {
+                    entry_point: Some("vs_main"),
+                    module: &module,
+                    buffers: &[],
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                },
+                primitive: wgpu::PrimitiveState::default(),
+                depth_stencil: options
+                    .depth_stencil_format
+                    .map(|format| wgpu::DepthStencilState {
+                        format,
+                        depth_write_enabled: Some(false),
+                        depth_compare: Some(wgpu::CompareFunction::Always),
+                        stencil: wgpu::StencilState::default(),
+                        bias: wgpu::DepthBiasState::default(),
+                    }),
+                multisample: wgpu::MultisampleState {
+                    alpha_to_coverage_enabled: false,
+                    count: options.msaa_samples.max(1),
+                    mask: !0,
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &module,
+                    entry_point: Some("fs_main"),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: output_color_format,
+                        blend: None, // Overwrite the target instead of blending with it.
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                }),
+                multiview_mask: None,
+                cache: None,
+            })
+        };
+
         const VERTEX_BUFFER_START_CAPACITY: wgpu::BufferAddress =
             (core::mem::size_of::<Vertex>() * 1024) as _;
         const INDEX_BUFFER_START_CAPACITY: wgpu::BufferAddress =
@@ -476,6 +533,7 @@ impl Renderer {
 
         Self {
             pipeline,
+            clear_pipeline,
             vertex_buffer: SlicedBuffer {
                 buffer: create_vertex_buffer(device, VERTEX_BUFFER_START_CAPACITY),
                 slices: Vec::with_capacity(64),
@@ -635,6 +693,19 @@ impl Renderer {
                         cbfn.0.paint(info, render_pass, &self.callback_resources);
                     }
                 }
+                Primitive::Clear(rect) => {
+                    let rect = ScissorRect::new(
+                        &clip_rect.intersect(*rect),
+                        pixels_per_point,
+                        size_in_pixels,
+                    );
+                    if rect.width > 0 && rect.height > 0 {
+                        render_pass.set_scissor_rect(rect.x, rect.y, rect.width, rect.height);
+                        render_pass.set_pipeline(&self.clear_pipeline);
+                        render_pass.draw(0..3, 0..1);
+                        needs_reset = true;
+                    }
+                }
             }
         }
 
@@ -660,17 +731,9 @@ impl Renderer {
             depth_or_array_layers: 1,
         };
 
-        let data_color32 = match &image_delta.image {
-            epaint::ImageData::Color(image) => {
-                assert_eq!(
-                    width as usize * height as usize,
-                    image.pixels.len(),
-                    "Mismatch between texture size and texel count"
-                );
-                Cow::Borrowed(&image.pixels)
-            }
+        let data_bytes: &[u8] = match &image_delta.image {
+            epaint::ImageData::Color(image) => bytemuck::cast_slice(image.pixels()),
         };
-        let data_bytes: &[u8] = bytemuck::cast_slice(data_color32.as_slice());
 
         let queue_write_data_to_texture = |texture, origin| {
             profiling::scope!("write_texture");
@@ -737,6 +800,7 @@ impl Renderer {
                     format: wgpu::TextureFormat::Rgba8Unorm,
                     usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
                     view_formats: &[wgpu::TextureFormat::Rgba8Unorm],
+                    texture_binding_view_dimension: None,
                 })
             };
             let origin = wgpu::Origin3d::ZERO;
@@ -995,10 +1059,6 @@ impl Renderer {
         *user_texture_binding = bind_group;
     }
 
-    /// Uploads the uniform, vertex and index data used by the renderer.
-    /// Should be called before [`Self::render`].
-    ///
-    /// Returns all user-defined command buffers gathered from [`CallbackTrait::prepare`] & [`CallbackTrait::finish_prepare`] callbacks.
     /// Set the OS SDR-white scale for linear output surfaces.
     pub fn set_output_white_scale(&mut self, scale: f32) {
         self.output_white_scale = if scale.is_finite() {
@@ -1008,6 +1068,10 @@ impl Renderer {
         };
     }
 
+    /// Uploads the uniform, vertex and index data used by the renderer.
+    /// Should be called before [`Self::render`].
+    ///
+    /// Returns all user-defined command buffers gathered from [`CallbackTrait::prepare`] & [`CallbackTrait::finish_prepare`] callbacks.
     pub fn update_buffers(
         &mut self,
         device: &wgpu::Device,
@@ -1054,6 +1118,7 @@ impl Renderer {
                         }
                         acc
                     }
+                    Primitive::Clear(_) => acc,
                 }
             })
         };
@@ -1098,7 +1163,7 @@ impl Renderer {
                         self.index_buffer.slices.push(slice);
                         index_offset += size;
                     }
-                    Primitive::Callback(_) => {}
+                    Primitive::Callback(_) | Primitive::Clear(_) => {}
                 }
             }
         }
@@ -1144,7 +1209,7 @@ impl Renderer {
                         self.vertex_buffer.slices.push(slice);
                         vertex_offset += size;
                     }
-                    Primitive::Callback(_) => {}
+                    Primitive::Callback(_) | Primitive::Clear(_) => {}
                 }
             }
         }
@@ -1190,7 +1255,6 @@ const WRAP_MODE_CLAMP_TO_EDGE: u32 = 0;
 const WRAP_MODE_REPEAT: u32 = 1;
 const WRAP_MODE_MIRRORED_REPEAT: u32 = 2;
 
-/// Number of distinct values [`texture_flags`] can return.
 const TEX_FLAG_LINEAR: usize = 8;
 const NUM_TEXTURE_FLAGS: usize = 16;
 
@@ -1323,3 +1387,19 @@ const _: () = {
     const fn assert_send_sync<T: Send + Sync>() {}
     assert_send_sync::<Renderer>();
 };
+
+const CLEAR_WGSL: &str = r"// Writes transparent black, for `epaint::Primitive::Clear`.
+// The vertex shader emits one triangle that covers the whole target, and the scissor rect limits
+// it to the cleared rect.
+
+@vertex
+fn vs_main(@builtin(vertex_index) index: u32) -> @builtin(position) vec4<f32> {
+    let uv = vec2<f32>(f32((index << 1u) & 2u), f32(index & 2u));
+    return vec4<f32>(uv * 2.0 - 1.0, 0.0, 1.0);
+}
+
+@fragment
+fn fs_main() -> @location(0) vec4<f32> {
+    return vec4<f32>(0.0);
+}
+";

@@ -38,6 +38,7 @@ const THUMB_SLOT: usize = 3;
 const PREFETCH_SLOT: usize = 4;
 const WATCH_SLOT: usize = 5;
 const FOLDER_POLL_INTERVAL: Duration = Duration::from_millis(350);
+const MAX_FOLDER_RETRY_INTERVAL: Duration = Duration::from_secs(10);
 
 pub fn is_supported(path: &Path) -> bool {
     path.extension()
@@ -74,6 +75,21 @@ pub struct FolderUpdate {
     pub changed: Vec<PathBuf>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FolderError {
+    AccessDenied,
+    Other(String),
+}
+
+impl FolderError {
+    fn from_io(message: &str, error: io::Error) -> Self {
+        match error.kind() {
+            io::ErrorKind::PermissionDenied => Self::AccessDenied,
+            _ => Self::Other(format!("{message} {error}")),
+        }
+    }
+}
+
 pub enum MediaEvent {
     Image {
         id: u64,
@@ -93,12 +109,12 @@ pub enum MediaEvent {
     Folder {
         id: u64,
         path: PathBuf,
-        result: Result<Vec<PathBuf>, String>,
+        result: Result<Vec<PathBuf>, FolderError>,
     },
     FolderChanged {
         id: u64,
         path: PathBuf,
-        result: Result<FolderUpdate, String>,
+        result: Result<FolderUpdate, FolderError>,
     },
     Warmed {
         id: u64,
@@ -173,7 +189,7 @@ impl Media {
         spawn_decode_workers(&shared, &ctx, decode);
         {
             let (shared, ctx) = (Arc::clone(&shared), ctx.clone());
-            thread::spawn(move || folder_worker(shared, ctx));
+            thread::spawn(move || folder_worker(shared, ctx, scan_snapshot));
         }
         Self(shared)
     }
@@ -299,13 +315,18 @@ impl Media {
     }
 
     pub fn try_recv(&self) -> Option<MediaEvent> {
-        self.0
+        let event = self
+            .0
             .queues
             .lock()
             .unwrap()
             .ready
             .iter_mut()
-            .find_map(Option::take)
+            .find_map(Option::take);
+        if matches!(event, Some(MediaEvent::FolderChanged { .. })) {
+            self.0.changed.notify_all();
+        }
+        event
     }
 }
 
@@ -500,7 +521,7 @@ fn worker<F>(
                 crate::core::library::load_thumbnail(dir, key)
                     .ok()
                     .map(|image| Frame {
-                        original_size: [image.size[0] as u32, image.size[1] as u32],
+                        original_size: [image.width() as u32, image.height() as u32],
                         image,
                         animation: None,
                         hdr: None,
@@ -538,7 +559,7 @@ fn worker<F>(
                                 &active,
                             )?;
                             return Ok(Frame {
-                                original_size: [image.size[0] as u32, image.size[1] as u32],
+                                original_size: [image.width() as u32, image.height() as u32],
                                 image,
                                 animation: None,
                                 hdr: None,
@@ -639,30 +660,38 @@ struct FolderSnapshot {
     stamps: HashMap<PathBuf, FileStamp>,
 }
 
-fn scan_snapshot(dir: &Path, live: &dyn Fn() -> bool) -> Result<FolderSnapshot, String> {
+fn scan_snapshot(dir: &Path, live: &dyn Fn() -> bool) -> Result<FolderSnapshot, FolderError> {
     #[cfg(all(target_os = "macos", not(test)))]
-    let access = crate::platform::mac_access::resolve(dir)?;
+    let access =
+        crate::platform::mac_access::resolve(dir).map_err(|_| FolderError::AccessDenied)?;
     #[cfg(all(target_os = "macos", not(test)))]
     let dir = access.path.as_path();
     let mut files = Vec::new();
     let mut stamps = HashMap::new();
+    let mut metadata_error = None;
     let entries = match fs::read_dir(dir) {
         Ok(entries) => entries,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(FolderSnapshot::default()),
-        Err(e) => return Err(format!("Could not open the folder. {e}")),
+        Err(e) => return Err(FolderError::from_io("Could not open the folder.", e)),
     };
     for entry in entries {
         if !live() {
-            return Err("Cancelled".into());
+            return Err(FolderError::Other("Cancelled".into()));
         }
-        let entry = entry.map_err(|e| format!("Could not read the folder. {e}"))?;
+        let entry = entry.map_err(|e| FolderError::from_io("Could not read the folder.", e))?;
         let path = entry.path();
         if !is_supported(&path) {
             continue;
         }
         let metadata = match fs::metadata(&path) {
             Ok(metadata) => metadata,
-            Err(_) => continue,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+            Err(e) => {
+                if metadata_error.is_none() || e.kind() == io::ErrorKind::PermissionDenied {
+                    metadata_error = Some(FolderError::from_io("Could not read file details.", e));
+                }
+                continue;
+            }
         };
         if metadata.is_file() {
             #[cfg(any(target_os = "ios", target_os = "android", test))]
@@ -688,6 +717,11 @@ fn scan_snapshot(dir: &Path, live: &dyn Fn() -> bool) -> Result<FolderSnapshot, 
             );
             files.push(path);
         }
+    }
+    if files.is_empty()
+        && let Some(error) = metadata_error
+    {
+        return Err(error);
     }
     files.sort_unstable_by(|a, b| compare_file_names(a, b));
     Ok(FolderSnapshot { files, stamps })
@@ -728,10 +762,15 @@ pub(crate) fn compare_paths(a: &Path, b: &Path) -> Ordering {
     }
 }
 
-fn folder_worker(shared: Arc<Shared>, ctx: egui::Context) {
+fn folder_worker(
+    shared: Arc<Shared>,
+    ctx: egui::Context,
+    mut scan: impl FnMut(&Path, &dyn Fn() -> bool) -> Result<FolderSnapshot, FolderError>,
+) {
     let mut active: Option<Job> = None;
     let mut previous: Option<FolderSnapshot> = None;
-    let mut last_error: Option<String> = None;
+    let mut last_error = None;
+    let mut interval = FOLDER_POLL_INTERVAL;
     let mut deadline = Instant::now();
     loop {
         let initial = {
@@ -744,6 +783,7 @@ fn folder_worker(shared: Arc<Shared>, ctx: egui::Context) {
                     active = Some(job);
                     previous = None;
                     last_error = None;
+                    interval = FOLDER_POLL_INTERVAL;
                     break true;
                 }
                 if active
@@ -765,16 +805,27 @@ fn folder_worker(shared: Arc<Shared>, ctx: egui::Context) {
             }
         };
         let job = active.as_ref().unwrap();
-        let live = || shared.current[FOLDER_SLOT].load(AtomicOrdering::Relaxed) == job.id;
-        let result = scan_snapshot(&job.path, &live);
-        deadline = Instant::now() + FOLDER_POLL_INTERVAL;
+        let live = || {
+            shared.current[FOLDER_SLOT].load(AtomicOrdering::Relaxed) == job.id
+                && (initial || shared.unwatched.load(AtomicOrdering::Relaxed) != job.id)
+        };
+        let result = scan(&job.path, &live);
         let mut q = shared.queues.lock().unwrap();
+        // Only successful snapshots can be coalesced across an unread update.
+        while live()
+            && !q.closed
+            && q.ready[WATCH_SLOT].is_some()
+            && (result.is_err() || last_error.is_some())
+        {
+            q = shared.changed.wait(q).unwrap();
+        }
         if !live() || q.closed {
             continue;
         }
         let mut published = false;
         match result {
             Ok(snapshot) => {
+                interval = FOLDER_POLL_INTERVAL;
                 if initial || previous.as_ref() != Some(&snapshot) || last_error.is_some() {
                     *shared.folder_stamps.lock().unwrap() = (
                         job.id,
@@ -811,7 +862,7 @@ fn folder_worker(shared: Arc<Shared>, ctx: egui::Context) {
                         .stamps
                         .iter()
                         .filter_map(|(path, stamp)| {
-                            (previous.as_ref().and_then(|s| s.stamps.get(path)) != Some(stamp))
+                            (previous.as_ref()?.stamps.get(path) != Some(stamp))
                                 .then_some(path.clone())
                         })
                         .collect();
@@ -836,7 +887,7 @@ fn folder_worker(shared: Arc<Shared>, ctx: egui::Context) {
                         result: Err(error.clone()),
                     });
                     published = true;
-                } else if last_error.as_ref() != Some(&error) && q.ready[WATCH_SLOT].is_none() {
+                } else if last_error.as_ref() != Some(&error) {
                     q.ready[WATCH_SLOT] = Some(MediaEvent::FolderChanged {
                         id: job.id,
                         path: job.path.clone(),
@@ -844,9 +895,16 @@ fn folder_worker(shared: Arc<Shared>, ctx: egui::Context) {
                     });
                     published = true;
                 }
+                if error == FolderError::AccessDenied {
+                    active = None;
+                    previous = None;
+                } else {
+                    interval = (interval * 2).min(MAX_FOLDER_RETRY_INTERVAL);
+                }
                 last_error = Some(error);
             }
         }
+        deadline = Instant::now() + interval;
         drop(q);
         if published {
             ctx.request_repaint();
@@ -974,7 +1032,7 @@ fn android_decode(
     Ok(Some(Frame {
         hdr: None,
         animation: None,
-        original_size: upright_original(original, image.size),
+        original_size: upright_original(original, image.resolution()),
         image,
     }))
 }
@@ -1007,6 +1065,24 @@ fn scaled_frame(scaled: crate::platform::platform_image::Scaled) -> Result<Frame
 
 pub(crate) fn decode_still(path: &Path, max_side: u32) -> Result<Frame, String> {
     decode(path, max_side, &|| true)
+}
+
+fn svg_resolvers(font: &resvg::usvg::FontdbResolver) -> resvg::usvg::Resolvers<'_> {
+    resvg::usvg::Resolvers {
+        font,
+        image_href: resvg::usvg::ImageHrefResolver {
+            // Opening an SVG does not grant access to other files it references.
+            resolve_string: Box::new(|_, _, _| None),
+            ..Default::default()
+        },
+    }
+}
+
+fn read_svg(path: &Path) -> Result<resvg::usvg::Tree, String> {
+    let data = fs::read(path).map_err(|e| e.to_string())?;
+    let fonts = resvg::usvg::FontdbResolver::system();
+    resvg::usvg::Tree::from_data(&data, &Default::default(), &svg_resolvers(&fonts))
+        .map_err(|e| e.to_string())
 }
 
 fn decode(path: &Path, max_side: u32, live: &dyn Fn() -> bool) -> Result<Frame, String> {
@@ -1067,11 +1143,7 @@ fn decode(path: &Path, max_side: u32, live: &dyn Fn() -> bool) -> Result<Frame, 
         });
     }
     if extension == "svg" {
-        let data = fs::read(path).map_err(|e| e.to_string())?;
-        let mut options = resvg::usvg::Options::default();
-        options.image_href_resolver.resolve_string = Box::new(|_, _| None);
-        options.fontdb_mut().load_system_fonts();
-        let tree = resvg::usvg::Tree::from_data(&data, &options).map_err(|e| e.to_string())?;
+        let tree = read_svg(path)?;
         let size = tree.size().to_int_size();
         if u64::from(size.width()) * u64::from(size.height()) > MAX_PIXELS {
             return Err("SVG exceeds pixel limit".into());

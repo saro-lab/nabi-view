@@ -1,0 +1,51 @@
+{
+  "fill-specializations": [
+    {
+      "value": {
+        "solid": "srgb:0.97647,0.97647,0.96471,1.00000"
+      }
+    },
+    {
+      "appearance": "dark",
+      "value": {
+        "solid": "srgb:0.03922,0.04314,0.05098,1.00000"
+      }
+    },
+    {
+      "appearance": "tinted",
+      "value": "automatic"
+    }
+  ],
+  "groups": [
+    {
+      "layers": [
+        {
+          "glass": true,
+          "image-name-specializations": [
+            {
+              "value": "View.png"
+            },
+            {
+              "appearance": "tinted",
+              "value": "Ridge.svg"
+            }
+          ],
+          "name": "NABI"
+        }
+      ],
+      "name": "Butterfly",
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.24
+      },
+      "specular": true,
+      "translucency": {
+        "enabled": true,
+        "value": 0.14
+      }
+    }
+  ],
+  "supported-platforms": {
+    "squares": "shared"
+  }
+}

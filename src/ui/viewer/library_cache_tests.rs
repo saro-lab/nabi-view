@@ -209,7 +209,7 @@ fn unreadable_first_mobile_image_uses_ready_strip_then_earlier_cached_page() {
         std::thread::sleep(Duration::from_millis(5));
     }
     let row = &app.library.items[0];
-    assert_eq!(app.library.thumbnail(row).unwrap().size(), [3, 2]);
+    assert_eq!(app.library.thumbnail(row).unwrap().resolution(), [3, 2]);
     assert_eq!(row.entry.image.as_ref(), Some(&saved));
     assert_eq!(row.entry.thumbnail.as_deref(), Some(key.as_str()));
     assert!(
@@ -279,7 +279,7 @@ fn mobile_document_cover_uses_first_thumbnail_and_keeps_saved_page_after_import_
         app.poll_library_thumbnails(&ctx);
         std::thread::sleep(Duration::from_millis(5));
     }
-    assert_eq!(app.library.thumbnails.textures[&key].0.size(), [3, 2]);
+    assert_eq!(app.library.thumbnails.textures[&key].0.resolution(), [3, 2]);
     for &row in &rows {
         assert_eq!(
             app.library.items[row].entry.thumbnail.as_deref(),

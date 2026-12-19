@@ -212,14 +212,14 @@ fn native_detail_keeps_the_preview_and_releases_pixels_under_pressure() {
     }
     let base = &app.presentation.images[0];
     let detail = &app.presentation.images[1];
-    assert_eq!(detail.handle.size()[1], 33);
-    assert!(detail.handle.size()[0] > 4096);
+    assert_eq!(detail.handle.resolution()[1], 33);
+    assert!(detail.handle.resolution()[0] > 4096);
     assert_eq!(base.rect.min.x.fract(), 0.);
     assert_eq!(base.rect.min.y.fract(), 0.);
-    assert!((detail.rect.width() - detail.handle.size_vec2().x).abs() < 0.01);
+    assert!((detail.rect.width() - detail.handle.resolution_vec2().x).abs() < 0.01);
     assert!(detail.rect.contains_rect(base.rect.intersect(base.clip)));
     assert!(
-        base.handle.size()[0] < 9000,
+        base.handle.resolution()[0] < 9000,
         "The full image must remain a bounded preview"
     );
     app.details.begin(&ctx, None, 1);

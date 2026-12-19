@@ -3,7 +3,7 @@
 use crate::datetime::DateTime;
 use crate::extra_fields::{ExtraField, ExtraFields};
 use crate::format::aes::{AesMode, AesVendorVersion};
-use crate::format::blocks::{FixedSizeBlock, ZipLocalEntryBlock};
+use crate::format::blocks::ZipLocalEntryBlock;
 use crate::format::data_descriptor::{
     Zip64DataDescriptorBlock, ZipDataDescriptor, ZipDataDescriptorBlock,
 };
@@ -43,6 +43,9 @@ pub(crate) struct ZipRawValues {
     /// picks the password's check byte (the DOS time's high byte, not the CRC's),
     /// which sits encrypted in the copied bytes. `None` derives both from the options.
     pub(crate) encrypted_with_descriptor: Option<bool>,
+    /// The copied entry's comment as stored, for a copy that keeps it: see
+    /// `ZipFileData::file_comment_raw`. `None` writes the comment from the options.
+    pub(crate) file_comment_raw: Option<Box<[u8]>>,
 }
 
 /// re-export
@@ -70,6 +73,9 @@ pub struct ZipFileData {
     pub uncompressed_size: u64,
     /// File comment
     pub file_comment: Box<str>,
+    /// The file comment as stored, when its bytes differ from `file_comment`'s: a comment in a
+    /// legacy code page, or one an Info-ZIP Unicode Comment extra field replaced.
+    pub(crate) file_comment_raw: Option<Box<[u8]>>,
     /// Specifies where the local header of the file starts
     pub header_start: u64,
     /// Specifies where the central header of the file starts
@@ -174,6 +180,13 @@ impl ZipFileData {
         self.flags.is_using_data_descriptor()
     }
 
+    /// The file comment as stored.
+    pub(crate) fn file_comment_raw(&self) -> &[u8] {
+        self.file_comment_raw
+            .as_deref()
+            .unwrap_or(self.file_comment.as_bytes())
+    }
+
     /// Get the starting offset of the data of the compressed file
     pub fn data_start(&self, reader: &mut (impl Read + Seek + ?Sized)) -> ZipResult<u64> {
         match self.data_start.get() {
@@ -250,8 +263,54 @@ impl ZipFileData {
         name: &'a [u8],
         is_local: bool,
     ) -> HeaderConsistencyMetadata<&'a [u8]> {
+        const AES_HEADER_ID: u16 =
+            crate::format::extra_fields::ExtraFieldId::AeXEncryption.as_u16();
         let is_using_data_descriptor = self.is_using_data_descriptor();
-        let (upath, upath_crc32) = crate::read::get_upath(&self.extra_fields);
+        let mut upath: Option<&'a [u8]> = None;
+        let mut upath_crc32: Option<u32> = None;
+        let mut has_duplicate_upath = false;
+        let mut seen_zip64 = false;
+        let mut has_duplicate_zip64 = false;
+        let mut seen_aes = false;
+        let mut has_duplicate_aes = false;
+        #[cfg(feature = "aes-crypto")]
+        let mut aes = None;
+
+        for field in self.extra_fields.inner.iter() {
+            match field {
+                ExtraField::UnicodePath(u) => {
+                    if upath.is_some() {
+                        has_duplicate_upath = true;
+                    }
+                    upath = Some(&*u.content);
+                    upath_crc32 = Some(u.crc32);
+                }
+                ExtraField::Zip64ExtendedInformation(_) => {
+                    if seen_zip64 {
+                        has_duplicate_zip64 = true;
+                    } else {
+                        seen_zip64 = true;
+                    }
+                }
+                #[cfg(feature = "aes-crypto")]
+                ExtraField::AeXEncryption(aex) => {
+                    if seen_aes {
+                        has_duplicate_aes = true;
+                    } else {
+                        seen_aes = true;
+                    }
+                    aes = Some(*aex);
+                }
+                ExtraField::Custom(c) if c.header_id == AES_HEADER_ID => {
+                    if seen_aes {
+                        has_duplicate_aes = true;
+                    } else {
+                        seen_aes = true;
+                    }
+                }
+                _ => {}
+            }
+        }
         // Only the flag bits that change how the data is decoded.
         let decoder_flags = if self.compression_method == CompressionMethod::IMPLODE {
             self.flags.as_u16()
@@ -266,6 +325,9 @@ impl ZipFileData {
             has_language_encoding: self.header_language_encoding,
             upath,
             upath_crc32,
+            has_duplicate_upath,
+            has_duplicate_zip64,
+            has_duplicate_aes,
             compression_method: self.compression_method.serialize_to_u16(),
             is_encrypted: self.is_encrypted(),
             is_using_data_descriptor,
@@ -278,16 +340,7 @@ impl ZipFileData {
                 is_pending_data_descriptor: is_local && is_using_data_descriptor,
             },
             #[cfg(feature = "aes-crypto")]
-            aes: self
-                .extra_fields
-                .inner
-                .as_ref()
-                .iter()
-                .rev()
-                .find_map(|f| match f {
-                    ExtraField::AeXEncryption(aes) => Some(*aes),
-                    _ => None,
-                }),
+            aes,
         }
     }
 
@@ -502,6 +555,7 @@ impl ZipFileData {
             compressed_size: raw_values.compressed_size,
             uncompressed_size: raw_values.uncompressed_size,
             file_comment: String::with_capacity(0).into_boxed_str(),
+            file_comment_raw: None,
             header_start,
             data_start: OnceLock::new(),
             central_header_start: 0,
@@ -545,6 +599,7 @@ impl ZipFileData {
             compressed_size: compressed_size.into(),
             uncompressed_size: uncompressed_size.into(),
             file_comment: String::with_capacity(0).into_boxed_str(), // file comment is only available in the central directory
+            file_comment_raw: None,
             // header_start and data start are not available, but also don't matter, since seeking is
             // not available.
             header_start: 0,
@@ -563,13 +618,15 @@ impl ZipFileData {
     }
 
     /// The general purpose flags to write for this entry under `file_name_raw`. The language
-    /// encoding bit is as stored, except that a non-ASCII comment, which is always written as
-    /// UTF-8, sets it when the name bytes are valid UTF-8 too. Such a comment can come from an
-    /// Info-ZIP Unicode Comment extra field on an unflagged entry; written unflagged, a reader
+    /// encoding bit is as stored, except that a non-ASCII comment written as UTF-8 (one not kept
+    /// as stored) sets it when the name bytes are valid UTF-8 too; written unflagged, a reader
     /// would decode it as CP437 and it would grow on every reopen.
     pub(crate) fn flags(&self, file_name_raw: &[u8]) -> u16 {
         let mut flags = self.flags;
-        if !self.file_comment.is_ascii() && core::str::from_utf8(file_name_raw).is_ok() {
+        if self.file_comment_raw.is_none()
+            && !self.file_comment.is_ascii()
+            && core::str::from_utf8(file_name_raw).is_ok()
+        {
             flags.set(ZipFlags::LanguageEncoding, true);
         }
         get_flags(flags)
@@ -597,8 +654,10 @@ impl ZipFileData {
         self.extra_fields.inner = inner.into_boxed_slice();
     }
 
-    /// Sets the language encoding flag for this entry written under a new name.
+    /// Sets the language encoding flag for this entry written under a new name, which writes its
+    /// comment as UTF-8 too.
     pub(crate) fn set_language_encoding_for(&mut self, file_name_raw: &[u8]) {
+        self.file_comment_raw = None;
         let on = needs_language_encoding(file_name_raw, &self.file_comment);
         self.flags.set(ZipFlags::LanguageEncoding, on);
     }
@@ -666,11 +725,12 @@ impl ZipFileData {
             Ok(data_start) => {
                 let is_zip64 = self.compressed_size >= ZIP64_BYTES_THR
                     || self.uncompressed_size >= ZIP64_BYTES_THR
-                    || self
-                        .extra_fields
-                        .inner
-                        .iter()
-                        .any(|e| matches!(e, ExtraField::Zip64ExtendedInformation(_)));
+                    || self.extra_fields.inner.iter().any(|e| {
+                        matches!(
+                            e,
+                            ExtraField::Zip64ExtendedInformation(zip64) if zip64.sizes.is_some()
+                        )
+                    });
                 let desc_start = data_start.checked_add(self.compressed_size).ok_or(
                     ZipError::InvalidArchive(Cow::Borrowed("Data descriptor offset overflows u64")),
                 )?;
@@ -735,5 +795,50 @@ mod tests {
             data.file_name_sanitized(&file_name),
             PathBuf::from("path/etc/passwd")
         );
+    }
+
+    #[test]
+    fn consistency_metadata_flags_duplicate_aes_extra_fields() {
+        use super::{ExtraField, ExtraFields, ZipFileData};
+        use crate::extra_fields::CustomExtraField;
+
+        let custom_aes = ExtraField::Custom(CustomExtraField::new(
+            false,
+            0x9901,
+            Box::new([2, 0, b'A', b'E', 3, 0, 0]),
+        ));
+        let clean = ZipFileData::default();
+        let dup_custom = ZipFileData {
+            extra_fields: ExtraFields {
+                inner: Box::new([custom_aes.clone(), custom_aes]),
+            },
+            ..ZipFileData::default()
+        };
+        let clean_meta = clean.consistency_metadata(b"a.txt", false);
+        let dup_meta = dup_custom.consistency_metadata(b"a.txt", true);
+        assert!(dup_meta.has_duplicate_aes);
+        assert!(dup_meta.validate_identity_matches(&clean_meta).is_err());
+
+        #[cfg(feature = "aes-crypto")]
+        {
+            use crate::CompressionMethod;
+            use crate::extra_fields::AexEncryption;
+            use crate::format::aes::{AesMode, AesVendorVersion};
+
+            let aex = ExtraField::AeXEncryption(AexEncryption::new(
+                AesVendorVersion::Ae2,
+                AesMode::Aes256,
+                CompressionMethod::Stored,
+            ));
+            let dup_aex = ZipFileData {
+                extra_fields: ExtraFields {
+                    inner: Box::new([aex.clone(), aex]),
+                },
+                ..ZipFileData::default()
+            };
+            let dup_aex_meta = dup_aex.consistency_metadata(b"a.txt", true);
+            assert!(dup_aex_meta.has_duplicate_aes);
+            assert!(dup_aex_meta.validate_identity_matches(&clean_meta).is_err());
+        }
     }
 }

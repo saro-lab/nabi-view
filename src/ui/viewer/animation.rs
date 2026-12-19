@@ -3,7 +3,7 @@ use super::*;
 impl Viewer {
     pub(super) fn advance_slideshow(&mut self, ctx: &egui::Context) {
         if !self.slideshow
-            || self.files.is_empty()
+            || self.files.len() < 2
             || self.listing.is_some()
             || self.source_list_pending()
             || self.overlay_open()
@@ -59,7 +59,7 @@ impl Viewer {
                                 .and_then(|state| crate::ui::hdr::Texture::new(state, hdr))
                         })
                         .map(std::sync::Arc::new);
-                    if picture.handle.size() == frame.image.size {
+                    if picture.handle.resolution() == frame.image.resolution() {
                         picture.handle.set_partial(
                             [0, 0],
                             frame.image,

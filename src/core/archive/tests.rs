@@ -136,6 +136,36 @@ fn zip_images_are_extracted_in_natural_order_and_removed_on_drop() {
 }
 
 #[test]
+fn reopening_a_page_matches_the_full_unicode_path_in_zip_and_7z() {
+    let root = tempfile::tempdir().unwrap();
+    let entries = [("첫 장/1.png", png(1)), ("둘째 장/1.png", png(2))];
+    let inner = Path::new("둘째 장").join("1.png");
+    for extension in ["zip", "7z"] {
+        let archive = root.path().join(format!("book.{extension}"));
+        if extension == "zip" {
+            write_zip(&archive, &entries, ZipKey::None);
+        } else {
+            write_7z(&archive, &entries, None, false);
+        }
+
+        let extracted = extract_page(&archive, &inner).unwrap();
+        assert_eq!(extracted.pages.len(), 1);
+        let page = &extracted.pages[0];
+        assert_eq!(page.inner, inner);
+        assert_eq!(fs::read(&page.file).unwrap(), entries[1].1);
+        assert_eq!(
+            logical_page(&page.file),
+            Some(
+                crate::core::paths::canonicalize(&archive)
+                    .unwrap()
+                    .join(&inner)
+            )
+        );
+        assert!(extract_page(&archive, Path::new("1.png")).is_err());
+    }
+}
+
+#[test]
 fn entry_names_cannot_leave_the_extraction_folder() {
     assert_eq!(inner_path("../evil.png"), None);
     assert_eq!(inner_path("a/../../evil.png"), None);

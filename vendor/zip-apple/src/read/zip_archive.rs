@@ -2,9 +2,7 @@
 
 use crate::compression::CompressionMethod;
 use crate::format::MagicPositionCache;
-use crate::format::blocks::{
-    FixedSizeBlock, Zip32CentralDirectoryEnd, ZipCentralEntryBlock, ZipLocalEntryBlock,
-};
+use crate::format::blocks::{Zip32CentralDirectoryEnd, ZipCentralEntryBlock, ZipLocalEntryBlock};
 use crate::format::find_central_directory_end;
 use crate::format::magic::Magic;
 use crate::read::config::Config;
@@ -34,6 +32,7 @@ pub struct ZipArchiveMetadata {
     /// The raw file count (before inserting in the IndexMap) - used to detect duplicates
     pub(crate) raw_file_count: usize,
     pub(crate) offset: u64,
+    pub(crate) last_file_end: Option<u64>,
     pub(crate) dir_start: u64,
     // This isn't yet used anywhere, but it is here for use cases in the future.
     #[allow(dead_code)]
@@ -76,7 +75,7 @@ pub(crate) struct SharedBuilder {
     pub(crate) files: FilesByNameMap,
     pub(crate) raw_file_count: usize,
     pub(super) offset: u64,
-    pub(super) dir_start: u64,
+    pub(crate) dir_start: u64,
     // This isn't yet used anywhere, but it is here for use cases in the future.
     #[allow(dead_code)]
     pub(super) config: Config,
@@ -93,6 +92,7 @@ impl SharedBuilder {
             raw_file_count: self.raw_file_count,
             offset: self.offset,
             dir_start: self.dir_start,
+            last_file_end: None,
             config: self.config,
             comment,
             zip64_extensible_data_sector,
@@ -147,6 +147,7 @@ impl<R> ZipArchive<R> {
         comment: Box<[u8]>,
         zip64_extensible_data_sector: Option<Box<[u8]>>,
         reader: R,
+        last_file_end: u64,
         central_start: u64,
     ) -> Self {
         for (name, file) in &mut files {
@@ -165,6 +166,7 @@ impl<R> ZipArchive<R> {
             files,
             raw_file_count,
             offset: initial_offset,
+            last_file_end: Some(last_file_end),
             dir_start: central_start,
             config: Config {
                 archive_offset: ArchiveOffset::Known(initial_offset),
@@ -263,9 +265,27 @@ impl<R: Read + Seek> ZipArchive<R> {
             };
 
             // Turn EOCD into internal representation.
-            match CentralDirectoryInfo::try_from(&cde)
-                .and_then(|info| Self::read_central_header(&info, config, reader, &mut cd_chains))
-            {
+            let info = match CentralDirectoryInfo::try_from(&cde) {
+                Ok(info) => info,
+                Err(e) => {
+                    // Other readers use a record whose CD ends at it, so don't fall back past it.
+                    if cde.central_directory_abuts_end() {
+                        return Err(e);
+                    }
+                    last_err = Some(e);
+                    continue;
+                }
+            };
+
+            // Keep multi-disk rejection outside the EOCD fallback path so a trailing multi-disk
+            // EOCD cannot be bypassed by falling back to an earlier single-disk EOCD (ZIP cloaking).
+            if info.disk_number != info.disk_with_central_directory {
+                return Err(ZipError::UnsupportedArchive(
+                    "Support for multi-disk files is not implemented",
+                ));
+            }
+
+            match Self::read_central_header(&info, config, reader, &mut cd_chains) {
                 Ok(shared) => {
                     let zip64_extensible_data_sector = if let Some(eocd64) = cde.eocd64 {
                         eocd64.data.zip64_extensible_data_sector
@@ -333,12 +353,6 @@ impl<R: Read + Seek> ZipArchive<R> {
         } else {
             dir_info.number_of_files.min(max_files)
         };
-
-        if dir_info.disk_number != dir_info.disk_with_central_directory {
-            return Err(ZipError::UnsupportedArchive(
-                "Support for multi-disk files is not implemented",
-            ));
-        }
 
         if file_capacity.saturating_mul(size_of::<ZipFileData>()) > isize::MAX as usize {
             return Err(ZipError::UnsupportedArchive("Oversized central directory"));

@@ -42,6 +42,7 @@ impl Texture {
             format: wgpu::TextureFormat::Rgba16Float,
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         upload_half_texture(&state.queue, &texture, &image, headroom, scale);
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
@@ -409,6 +410,7 @@ mod tests {
                 format: wgpu::TextureFormat::Rgba16Float,
                 usage,
                 view_formats: &[],
+                texture_binding_view_dimension: None,
             })
         };
         let fade = 128. / 255.;
@@ -462,6 +464,7 @@ mod tests {
                 },
                 usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
                 view_formats: &[],
+                texture_binding_view_dimension: None,
             });
             if let Some(alpha) = hdr_alpha {
                 upload_half_texture(

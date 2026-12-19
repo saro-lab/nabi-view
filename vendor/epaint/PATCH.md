@@ -1,6 +1,9 @@
 # Nabi View Unicode layout extension
 
-Source: epaint 0.37.0, https://github.com/emilk/egui/tree/0.37.0/crates/epaint
+[epaint 0.38.1](https://crates.io/crates/epaint/0.38.1) was published on 2026-12-15.
+The archive identifies [the upstream commit](https://github.com/emilk/egui/tree/4c9460b644b27168d16fdadf646f4390aab2250f/crates/epaint).
+Its SHA-256 digest, verified against the crates.io index on 2026-12-17, is
+`7e3c896059bf64a121101c8f6c2f45d067f95a8856e197f31a1b362c3e7380ba`.
 Original MIT/Apache-2.0 licenses and upstream source notices are retained.
 
 The upstream HarfRust shaping, font fallback, TTC/variation handling, rasterizers,
@@ -15,12 +18,11 @@ not divide these clusters. RTL caret hit testing follows visual positions;
 backgrounds and decorations follow visual runs. Atlas compositions are discarded
 with the atlas cache and use the existing glyph-size limit.
 
-Additional dependencies: unicode-bidi 0.3.18 (MIT/Apache-2.0), unicode-script 0.5.9
-(MIT/Apache-2.0), verified against crates.io on 2026-11-12. Upstream already uses
-harfrust 0.12.0. No font data is redistributed by this patch. See the generated
-distribution notices for complete dependency license texts.
+The patch adds unicode-bidi 0.3.18 and unicode-script 0.5.9 (both MIT/Apache-2.0).
+It passes the run direction to HarfRust's reusable shaping buffer and updates
+harfrust to 0.16.2, skrifa to 0.50.0, vello_cpu to 0.5.0 and parking_lot to 0.13.0.
+No font data is redistributed by this patch. See the generated distribution
+notices for complete dependency license texts.
 
-Upstream test gates are corrected for this workspace: fixed bundled-font metrics
-require `default_fonts`, and reentrant-lock panic tests require debug assertions
-(release locks intentionally do not detect deadlocks). The shared rasterizer
-test-key helper is available in both font configurations.
+Reentrant-lock panic tests require debug assertions because release locks
+intentionally do not detect deadlocks.

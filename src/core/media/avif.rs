@@ -558,7 +558,7 @@ mod tests {
             );
         }
         let (colored, _, _) = decoder.rgba(1024).unwrap();
-        assert_ne!(base.pixels, colored.pixels);
+        assert_ne!(base.pixels(), colored.pixels());
         unsafe {
             let image = &mut *decoder.ptr.as_mut().image;
             image.colorPrimaries = 9;
@@ -654,19 +654,19 @@ mod tests {
         let decoded = super::super::decode(&sample(), 1024, &|| true).unwrap();
         assert_eq!(decoded.original_size, [498, 286]);
         assert!(decoded.animation.is_some());
-        let mut previous = None;
+        let mut previous: Option<egui::ColorImage> = None;
         let mut total = Duration::ZERO;
         let count = visit(&sample(), 1024, &|| true, &mut |frame, size, animated| {
             assert!(animated);
             assert_eq!(size, [498, 286]);
             assert_eq!(frame.delay, Duration::from_millis(140));
             if let Some(previous) = &previous {
-                assert_ne!(&frame.image.pixels, previous);
+                assert_ne!(frame.image.pixels(), previous.pixels());
             } else {
-                assert_eq!(frame.image.pixels, decoded.image.pixels);
+                assert_eq!(frame.image.pixels(), decoded.image.pixels());
             }
             total += frame.delay;
-            previous = Some(frame.image.pixels);
+            previous = Some(frame.image);
             Ok(true)
         })
         .unwrap();
@@ -679,7 +679,7 @@ mod tests {
         let decoded = decode(&sample(), 128, &|| true).unwrap();
         assert_eq!(decoded.original_size, [498, 286]);
         assert_eq!(
-            decoded.image.size,
+            decoded.image.resolution(),
             output_size(498, 286, 128).map(|v| v as usize)
         );
         assert!(decoded.animation.is_none());
@@ -696,9 +696,9 @@ mod tests {
         std::fs::write(&path, data).unwrap();
         let decoded = super::super::decode(&path, 1024, &|| true).unwrap();
         assert_eq!(decoded.original_size, [498, 286]);
-        assert_eq!(decoded.image.size, [498, 286]);
+        assert_eq!(decoded.image.resolution(), [498, 286]);
         assert!(decoded.animation.is_none());
-        assert!(decoded.image.pixels.iter().any(|pixel| pixel.r() != 0));
+        assert!(decoded.image.pixels().iter().any(|pixel| pixel.r() != 0));
         let report = crate::core::metadata::read(&path).unwrap();
         assert!(report.warnings.is_empty(), "{:?}", report.warnings);
         assert!(report.fields.contains(&("Frame count".into(), "1".into())));
@@ -741,12 +741,18 @@ mod tests {
         );
         let (cropped, _, original_size) = decoder.rgba(1024).unwrap();
         assert_eq!(original_size, [102, 202]);
-        assert_eq!(cropped.size, [102, 202]);
-        assert_eq!(cropped.pixels[0], full.pixels[(92 + 101) * 498 + 148 + 201]);
-        assert_eq!(*cropped.pixels.last().unwrap(), full.pixels[92 * 498 + 148]);
+        assert_eq!(cropped.resolution(), [102, 202]);
+        assert_eq!(
+            cropped.pixels()[0],
+            full.pixels()[(92 + 101) * 498 + 148 + 201]
+        );
+        assert_eq!(
+            *cropped.pixels().last().unwrap(),
+            full.pixels()[92 * 498 + 148]
+        );
         let (thumbnail, _, thumbnail_original) = decoder.rgba(64).unwrap();
         assert_eq!(thumbnail_original, [102, 202]);
-        assert_eq!(thumbnail.size[1], 64);
+        assert_eq!(thumbnail.resolution()[1], 64);
         // SAFETY: same exclusive metadata mutation as above.
         unsafe {
             (*decoder.ptr.as_mut().image).clap.widthN = 1000;

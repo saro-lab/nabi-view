@@ -87,7 +87,7 @@ impl Animation {
                 max_side,
                 size,
             },
-            frame_bytes: image.pixels.len() * if format == ImageFormat::Avif { 20 } else { 4 },
+            frame_bytes: image.pixels().len() * if format == ImageFormat::Avif { 20 } else { 4 },
             playback: None,
         }
     }
@@ -491,10 +491,10 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_ne!(
-            first.image.pixels[0],
+            first.image.pixels()[0],
             egui::Color32::from_rgba_unmultiplied(120, 150, 80, 97)
         );
-        assert_eq!(first.image.pixels[0].a(), 97);
+        assert_eq!(first.image.pixels()[0].a(), 97);
         let source = Source {
             path,
             format: ImageFormat::Png,
@@ -502,7 +502,7 @@ mod tests {
             size: [1, 1],
         };
         let count = visit(&source, &|| true, &mut |frame, _| {
-            assert_eq!(frame.image.pixels, first.image.pixels);
+            assert_eq!(frame.image.pixels(), first.image.pixels());
             Ok(true)
         })
         .unwrap();
@@ -516,7 +516,7 @@ mod tests {
         gif(&path, 600, 256);
         let decoded = super::super::decode(&path, 1024, &|| true).unwrap();
         assert_eq!(decoded.original_size, [256, 256]);
-        assert_eq!(decoded.image.size, [256, 256]);
+        assert_eq!(decoded.image.resolution(), [256, 256]);
         let mut animation = decoded.animation.unwrap();
         assert_eq!(
             animation.retained_bytes(),
@@ -530,9 +530,9 @@ mod tests {
         for index in 0..602 {
             let frame = receive(playback);
             let position = index % 600;
-            assert_eq!(frame.image.size, [256, 256]);
+            assert_eq!(frame.image.resolution(), [256, 256]);
             assert_eq!(
-                frame.image.pixels[0],
+                frame.image.pixels()[0],
                 egui::Color32::from_rgb(position as u8, (position / 256) as u8, 0)
             );
             assert_eq!(
@@ -540,7 +540,7 @@ mod tests {
                 Duration::from_millis(10 + (position % 3) as u64 * 10)
             );
             if index < 600 {
-                total_bytes += frame.image.pixels.len() * 4;
+                total_bytes += frame.image.pixels().len() * 4;
                 total_delay += frame.delay;
             }
             assert_eq!(animation.retained_bytes(), 2 * 256 * 256 * 4);
@@ -572,7 +572,7 @@ mod tests {
         let first = super::super::decode(&path, 1024, &|| true).unwrap();
         let source = first.animation.unwrap().source;
         let playback = source.start(egui::Context::default()).unwrap();
-        assert_eq!(receive(&playback).image.pixels, first.image.pixels);
+        assert_eq!(receive(&playback).image.pixels(), first.image.pixels());
         assert!(
             playback
                 .frames
@@ -595,7 +595,7 @@ mod tests {
         let animation = decoded.animation.unwrap();
         for _ in 0..3 {
             let playback = animation.source.start(egui::Context::default()).unwrap();
-            assert_eq!(receive(&playback).image.pixels, decoded.image.pixels);
+            assert_eq!(receive(&playback).image.pixels(), decoded.image.pixels());
             thread::sleep(Duration::from_millis(30));
             let live = Arc::clone(&playback.live);
             drop(playback);
@@ -638,7 +638,7 @@ mod tests {
             for y in 0..8 {
                 for x in 0..8 {
                     assert_eq!(
-                        frame.image.pixels[y * 8 + x].a(),
+                        frame.image.pixels()[y * 8 + x].a(),
                         if x == index || y == index { 255 } else { 0 }
                     );
                 }
@@ -658,14 +658,14 @@ mod tests {
                 super::super::animation_fixtures::apng(&path);
             }
             let first = super::super::decode(&path, 1024, &|| true).unwrap();
-            assert_eq!(first.image.pixels[0], egui::Color32::RED);
+            assert_eq!(first.image.pixels()[0], egui::Color32::RED);
             let animation = first.animation.unwrap();
             assert_eq!(animation.retained_bytes(), 0);
             let playback = animation.source.start(egui::Context::default()).unwrap();
             for index in 0..6 {
                 let frame = receive(&playback);
                 assert_eq!(
-                    frame.image.pixels[0],
+                    frame.image.pixels()[0],
                     if index % 2 == 0 {
                         egui::Color32::RED
                     } else {
@@ -700,10 +700,10 @@ mod tests {
         let playback = animation.source.start(egui::Context::default()).unwrap();
         for index in 0..65 {
             let frame = receive(&playback);
-            assert_eq!(frame.image.size, [498, 286]);
+            assert_eq!(frame.image.resolution(), [498, 286]);
             assert_eq!(frame.delay, Duration::from_millis(140));
             if index == 0 || index == 64 {
-                assert_eq!(frame.image.pixels, first.image.pixels);
+                assert_eq!(frame.image.pixels(), first.image.pixels());
             }
         }
     }
@@ -718,8 +718,8 @@ mod tests {
         let mut delay = Duration::ZERO;
         let count = visit(&source, &|| true, &mut |frame, size| {
             assert_eq!(size, first.original_size);
-            assert_eq!(frame.image.size, first.image.size);
-            bytes += frame.image.pixels.len() * 4;
+            assert_eq!(frame.image.resolution(), first.image.resolution());
+            bytes += frame.image.pixels().len() * 4;
             delay += frame.delay;
             Ok(true)
         })

@@ -34,6 +34,38 @@ impl Viewer {
         }
     }
 
+    pub(super) fn can_reconnect_folder(&self, selected: &Path) -> bool {
+        let opening_file = self.listing.is_some() && self.files.len() == 1;
+        if crate::app::is_mobile()
+            || self.in_archive()
+            || (self.folder_issue.is_none() && !opening_file)
+        {
+            return false;
+        }
+        let Some(folder) = self.folder.as_ref() else {
+            return false;
+        };
+        if selected == folder {
+            return true;
+        }
+        selected.is_dir()
+            && crate::core::paths::canonicalize(folder).is_ok_and(|current| {
+                crate::core::paths::canonicalize(selected).is_ok_and(|path| path == current)
+            })
+    }
+
+    pub(super) fn reconnect_folder(&mut self) {
+        // Navigation queued before the user granted access must not move the current photo.
+        self.pending_steps.clear();
+        self.listing = self
+            .folder
+            .clone()
+            .map(|folder| self.media.request_folder(folder));
+        self.folder_watch = self.listing;
+        self.library.open = false;
+        self.release_held_input();
+    }
+
     pub(super) fn open_from_user(&mut self, path: PathBuf) -> bool {
         #[cfg(test)]
         if let Some(requests) = &mut self.deferred_mobile_open_requests {
@@ -51,8 +83,7 @@ impl Viewer {
         let access = {
             match crate::platform::mac_access::resolve(&path) {
                 Ok(access) => access,
-                Err(error) => {
-                    self.last_error = error;
+                Err(_) => {
                     let folder =
                         !media::is_supported(&path) && !crate::core::archive::is_archive(&path);
                     match crate::platform::mac_access::pick_again(&path, folder) {
@@ -71,6 +102,14 @@ impl Viewer {
         #[cfg(any(target_os = "ios", target_os = "android", test))]
         if crate::core::documents::source_record(&path).is_some() {
             self.open(path);
+            return true;
+        }
+        if self.can_reconnect_folder(&path) {
+            #[cfg(all(target_os = "macos", not(test)))]
+            {
+                self.mac_access = Some(access);
+            }
+            self.reconnect_folder();
             return true;
         }
         if !path.is_dir() && !media::is_supported(&path) && archive::target(&path).is_none() {
@@ -155,6 +194,7 @@ impl Viewer {
     }
 
     pub(super) fn reset_view(&mut self) {
+        self.folder_issue = None;
         #[cfg(all(target_os = "macos", not(test)))]
         {
             self.mac_access = None;
@@ -253,6 +293,10 @@ impl Viewer {
             return;
         }
         self.check_navigation = None;
+        if self.files.len() == 1 {
+            self.focus_navigation(ctx, 0);
+            return;
+        }
         if !self.files.is_empty() {
             let (_, end) = self.focus_span();
             if self.random && forward && end + 1 == self.files.len() {
@@ -284,6 +328,17 @@ impl Viewer {
     }
 
     pub(super) fn focus_navigation(&mut self, ctx: &egui::Context, focus_index: usize) {
+        if self.focus_index == focus_index {
+            self.check_navigation = None;
+            if let Some(issue) = &mut self.folder_issue {
+                issue.dismissed = false;
+            }
+            if !self.slideshow {
+                self.retry_focused_images();
+                self.queue_images();
+            }
+            return;
+        }
         let previous = self.focus_span();
         self.focus(focus_index);
         self.show_navigation_boundary(ctx, previous);
@@ -311,7 +366,7 @@ impl Viewer {
             }
             return;
         }
-        if !self.spread_active() {
+        if self.files.len() == 1 || !self.spread_active() {
             self.move_page(ctx, forward);
             return;
         }
@@ -376,6 +431,9 @@ impl Viewer {
         self.zoom_override = None;
         self.zoom_input = None;
         self.slide_deadline = None;
+        if !self.slideshow {
+            self.retry_focused_images();
+        }
         self.queue_images();
     }
 }

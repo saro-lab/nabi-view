@@ -252,7 +252,7 @@ fn mobile_prewarm_respects_byte_budget_and_skips_uncopied_provider_originals() {
         app.thumb_ticket.is_none(),
         "a healthy OS sample cannot bypass the configured byte budget"
     );
-    assert_eq!(app.pictures[&app.files[0]].handle.size(), [512, 512]);
+    assert_eq!(app.pictures[&app.files[0]].handle.resolution(), [512, 512]);
 
     let root = tempfile::tempdir_in(crate::test_support::root()).unwrap();
     let copies = Arc::new(AtomicUsize::new(0));

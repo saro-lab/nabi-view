@@ -284,7 +284,7 @@ mod tests {
         let (full, _) = display(DynamicImage::ImageRgba32F(
             image::ImageBuffer::from_raw(2, 1, full).unwrap(),
         ));
-        assert_eq!(region.pixels[0], full.pixels[0]);
+        assert_eq!(region.pixels()[0], full.pixels()[0]);
     }
     #[test]
     fn wide_gamut_profile_changes_color_and_keeps_alpha() {
@@ -354,14 +354,14 @@ mod tests {
         assert_eq!(hdr.rgba[7], 0.5);
         assert_eq!(&hdr.rgba[8..11], &[0., 0., 0.]);
         assert_eq!(hdr.bytes(), 48);
-        let shadow = sdr.pixels[0].to_srgba_unmultiplied();
-        let highlight = sdr.pixels[1].to_srgba_unmultiplied();
+        let shadow = sdr.pixels()[0].to_srgba_unmultiplied();
+        let highlight = sdr.pixels()[1].to_srgba_unmultiplied();
         assert_eq!(shadow, [124, 124, 124, 255]);
         for channel in &highlight[..3] {
             assert!(channel.abs_diff(231) <= 1);
         }
         assert_eq!(highlight[3], 128);
-        assert_eq!(sdr.pixels[2], egui::Color32::BLACK);
+        assert_eq!(sdr.pixels()[2], egui::Color32::BLACK);
     }
     #[test]
     fn pq_and_hlg_reference_points_and_alpha_are_preserved() {

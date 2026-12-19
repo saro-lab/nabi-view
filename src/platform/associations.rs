@@ -297,14 +297,8 @@ fn connect(ext: &str) -> Result<(), String> {
         .ok_or("Missing data directory")?
         .join("icons/hicolor/256x256/apps");
     std::fs::create_dir_all(&icons).map_err(|e| e.to_string())?;
-    std::fs::write(
-        icons.join("saro.nabi.view.png"),
-        include_bytes!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/assets/icons/png/nabi-icon-256.png"
-        )),
-    )
-    .map_err(|e| e.to_string())?;
+    std::fs::write(icons.join("saro.nabi.view.png"), crate::app::APP_ICON_PNG)
+        .map_err(|e| e.to_string())?;
     let types = crate::core::media::EXTENSIONS
         .iter()
         .map(|x| mime(x))

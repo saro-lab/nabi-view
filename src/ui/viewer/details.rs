@@ -137,7 +137,7 @@ impl Details {
                 if slot.requested.as_ref() == Some(&result.request) {
                     match result.result {
                         Ok((image, hdr)) => {
-                            let bytes = image.pixels.len() * 4
+                            let bytes = image.pixels().len() * 4
                                 + hdr.as_ref().map_or(0, |hdr| hdr.bytes() * 3 / 2);
                             let without = used.saturating_sub(slot.bytes());
                             if without.saturating_add(bytes) > budget {

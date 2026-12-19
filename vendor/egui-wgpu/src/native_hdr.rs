@@ -1,5 +1,5 @@
-//! Nabi View's per-window Apple EDR headroom query. wgpu 30 configures the
-//! surface color space itself; the guarded legacy setter remains for regression tests.
+//! Nabi View's per-window Apple EDR headroom query. wgpu configures the
+//! surface color space. The guarded legacy setter remains for regression tests.
 #![allow(unsafe_code)] // Audited Objective-C/CoreGraphics FFI, confined to this module.
 use std::ffi::{c_char, c_void};
 use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};

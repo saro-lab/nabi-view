@@ -61,7 +61,7 @@ fn gamma_from_linear_rgb(rgb: vec3<f32>) -> vec3<f32> {
     return select(higher, lower, cutoff);
 }
 
-// Transfer functions apply to straight color. egui 0.37 premultiplies in
+// Transfer functions apply to straight color. egui premultiplies in
 // gamma space, while native FP16 samples and framebuffer blending are linear.
 fn gamma_from_linear_premultiplied(color: vec4<f32>) -> vec4<f32> {
     if color.a > 0.0 {

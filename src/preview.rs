@@ -29,12 +29,12 @@ fn decode(path: &Path, max_side: u32) -> Result<Preview, String> {
     if started.elapsed() > Duration::from_secs(10) {
         return Err("Preview decoding exceeded its time budget.".into());
     }
-    let [width, height] = frame.image.size;
+    let [width, height] = frame.image.resolution();
     if width == 0 || height == 0 || width > max_side as usize || height > max_side as usize {
         return Err("Preview dimensions exceed the requested size.".into());
     }
     let mut rgba = Vec::with_capacity(width * height * 4);
-    for color in frame.image.pixels {
+    for color in frame.image.pixels() {
         rgba.extend_from_slice(&color.to_srgba_unmultiplied());
     }
     Ok(Preview {

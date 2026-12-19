@@ -1,15 +1,18 @@
-# Nabi View changes to egui-wgpu 0.37.0
+# Nabi View changes to egui-wgpu 0.38.1
 
-Upstream release: https://crates.io/crates/egui-wgpu/0.37.0
-Upstream source: https://github.com/emilk/egui/tree/0.37.0/crates/egui-wgpu
-Crate SHA-256: `0309cbe1febed48af5b974e4bcc424b35e9664863a4d402697147b57a488c864`.
+Upstream release: https://crates.io/crates/egui-wgpu/0.38.1
+Upstream source: https://github.com/emilk/egui/tree/4c9460b644b27168d16fdadf646f4390aab2250f/crates/egui-wgpu
+Crate SHA-256: `e82e660b4546ed85f3130a3aed566861d59fa3b01ed2dc61c42b63224c64088e`.
 Original MIT OR Apache-2.0 licenses and release metadata are retained.
 
+On 2026-12-17 the native renderer was adapted to [wgpu 31.0.1](https://crates.io/crates/wgpu/31.0.1).
+Texture binding dimensions are inferred from the texture and layer count.
+The upstream clear shader and Windows DirectComposition module are embedded
+in `src/renderer.rs` and `src/winit.rs` respectively.
+
 Prefer RGBA16Float only when the surface advertises extended-linear sRGB for
-that format. Configure the explicit wgpu 30 SurfaceColorSpace rather than
-depending on a legacy format-only convention. wgpu now configures the Apple
-Metal layer's EDR flag and color space itself; the application no longer invokes
-the legacy layer setter during window creation. The guarded setter and nested
+that format. Set `wgpu::SurfaceColorSpace` explicitly. wgpu configures the Apple
+Metal layer's EDR flag and color space. The guarded setter and nested
 CALayer/CAMetalLayer regression remain to preserve the startup-crash test.
 
 Expose `WgpuConfiguration::prefer_hdr` (default true) so hosts can opt out of
@@ -22,7 +25,7 @@ Keep a weak native-window reference for per-window Apple EDR headroom queries,
 including iOS UIWindowScene screens. Add an output-white-scale uniform, select
 linear shader output for FP16 surfaces, and disable eight-bit dithering there.
 
-The 0.37 upstream shader samples ordinary textures as gamma-encoded pixels.
+The upstream shader samples ordinary textures as gamma-encoded pixels.
 Add register_native_linear_texture and a texture flag so application-owned
 linear FP16 HDR samples retain their transfer function. Other texture APIs keep
 their upstream gamma semantics, including predictable texture filtering.

@@ -143,7 +143,7 @@ fn cold_first_ui_open_uses_viewport_cache_without_copying_small_original() {
         let picture = &app.pictures[&path];
         assert_eq!(picture.requested, expected);
         assert_eq!(picture.original, [2, 1]);
-        assert_eq!(picture.handle.size(), [2, 1]);
+        assert_eq!(picture.handle.resolution(), [2, 1]);
         let texture = picture.handle.id();
         assert_eq!(copies.load(Ordering::Relaxed), 0);
         assert_eq!(std::fs::metadata(&path).unwrap().len(), 0);

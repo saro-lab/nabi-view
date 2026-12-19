@@ -51,25 +51,23 @@ are included in the bundled third-party notices.
   Hack font's accompanying terms and attribution. The font licenses do not
   replace the application's MIT license. System fonts are read from the
   installed operating system and are not redistributed by NABI View.
-- `vendor/epaint` and `vendor/egui-wgpu` contain the patched 0.37.0 upstream
+- `vendor/epaint` and `vendor/egui-wgpu` contain the patched 0.38.1 upstream
   crates and retain their original MIT/Apache-2.0 licenses. They remain third-party
   code even though workspace membership enables their regression tests.
   The MIT-licensed `ds_store` and `mac_alias` helpers and the Chromium
   BSD-style DMG layout recipe retain their notices under `vendor/dmg-layout/`.
   These Python helpers are build tools, not application resources.
-- `vendor/zip-apple` contains MIT-licensed zip 9.5.1 with a feature gate for
+- `vendor/zip-apple` contains MIT-licensed zip 9.9.0 with a feature gate for
   legacy ZipCrypto. macOS and iOS use this source with both ZIP encryption
   features disabled. Other platforms use the published zip crate.
 
 ## Notice provenance and review scope
 
-Inventory refreshed 2026-11-12 against Cargo.lock: 482 third-party Rust
-packages, including transitive, platform-specific, build and test dependencies,
-plus bundled native codecs, fonts and vendored packaging helpers. This is the
-resolved dependency inventory, not a claim that every component is linked into
-every platform's application binary.
+The 2026-12-17 inventory covers 545 third-party Rust packages resolved by Cargo,
+including transitive, platform-specific, build and test dependencies.
+It also covers bundled native codecs, fonts and vendored packaging helpers.
 
-59 packages in the current inventory have supplemental upstream notices
+53 packages in the current inventory have supplemental upstream notices
 recorded with source URLs and SHA-256 hashes in
 `licenses/upstream/index.json`. Some upstream notices declare licenses by
 name; the generated catalog also supplies their standard terms.
@@ -91,11 +89,11 @@ References:
 - https://ubuntu.com/legal/font-licence
 - https://www.apache.org/licenses/LICENSE-2.0 (section 4)
 
-- `vendor/epaint` uses upstream 0.37.0 HarfRust, skrifa and vello text handling
+- `vendor/epaint` uses upstream 0.38.1 HarfRust, skrifa and vello text handling
   with local bidirectional layout, RTL caret and cluster corrections. Details
   are in `vendor/epaint/PATCH.md`. Their dependencies retain the licenses listed
   in the generated notices. System fallback fonts are loaded locally and are
   not copied into the application bundle.
-- `vendor/egui-wgpu` 0.37.0 adds the application's explicit wgpu 30 surface
+- `vendor/egui-wgpu` 0.38.1 adds the application's explicit wgpu 31 surface
   color-space selection, native linear HDR texture handling, output white scale
   and FP16 capture support. Details are in `vendor/egui-wgpu/NABI-PATCH.md`.

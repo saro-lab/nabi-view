@@ -246,9 +246,9 @@ pub(crate) fn store_thumbnail_image(
     image: &egui::ColorImage,
     current_limit: impl FnOnce() -> u64,
 ) -> Result<bool, String> {
-    let [width, height] = image.size;
+    let [width, height] = image.resolution();
     let mut rgba = Vec::with_capacity(width * height * 4);
-    for pixel in &image.pixels {
+    for pixel in image.pixels() {
         rgba.extend_from_slice(&pixel.to_srgba_unmultiplied());
     }
     let mut png = Vec::new();
@@ -350,8 +350,8 @@ mod tests {
             }
             resume.send(()).unwrap();
             let (pixels, stored) = worker.join().unwrap().unwrap();
-            assert_eq!(pixels.size, [2, 1]);
-            assert_eq!(pixels.pixels[0].a(), 128);
+            assert_eq!(pixels.resolution(), [2, 1]);
+            assert_eq!(pixels.pixels()[0].a(), 128);
             assert!(!stored);
             assert_eq!(cache.stats().unwrap().files, 0);
             assert_eq!(fs::read(&source).unwrap(), original);
@@ -380,13 +380,13 @@ mod tests {
         assert_eq!(thumbnail_key(&image), Some(key.clone()));
 
         let shown = create_thumbnail(&image, &cache, &key).unwrap();
-        assert_eq!(shown.size, [256, 128]);
+        assert_eq!(shown.resolution(), [256, 128]);
         let file = thumbnail_file(&cache, &key);
         let name = file.file_name().unwrap().to_str().unwrap();
         assert_eq!(thumbnail_key_of_file(name), Some(key.as_str()));
         let loaded = load_thumbnail(&cache, &key).unwrap();
-        assert_eq!(loaded.size, [256, 128]);
-        let pixel = loaded.pixels[128 * 64 + 128];
+        assert_eq!(loaded.resolution(), [256, 128]);
+        let pixel = loaded.pixels()[128 * 64 + 128];
         assert!(pixel.r() > 180 && pixel.g() < 70, "{pixel:?}");
         assert_eq!(fs::read_dir(&cache).unwrap().count(), 1);
 
@@ -396,8 +396,8 @@ mod tests {
         let changed = thumbnail_key(&image).unwrap();
         assert_ne!(changed, key);
         let transparent = create_thumbnail(&image, &cache, &changed).unwrap();
-        assert_eq!(transparent.size, [10, 10]);
-        let pixel = load_thumbnail(&cache, &changed).unwrap().pixels[0];
+        assert_eq!(transparent.resolution(), [10, 10]);
+        let pixel = load_thumbnail(&cache, &changed).unwrap().pixels()[0];
         assert_eq!(pixel.a(), 0, "{pixel:?}");
 
         assert!(load_thumbnail(&cache, "../settings").is_err());
@@ -422,8 +422,8 @@ mod tests {
         let key = thumbnail_key(&image).unwrap();
         let shown = create_thumbnail(&image, &cache, &key).unwrap();
         let loaded = load_thumbnail(&cache, &key).unwrap();
-        assert_eq!(loaded.size, shown.size);
-        for (alpha, (before, after)) in shown.pixels.iter().zip(&loaded.pixels).enumerate() {
+        assert_eq!(loaded.resolution(), shown.resolution());
+        for (alpha, (before, after)) in shown.pixels().iter().zip(loaded.pixels()).enumerate() {
             assert_eq!(before.a(), alpha as u8);
             assert_eq!(after.a(), alpha as u8);
             for (before, after) in before.to_array().into_iter().zip(after.to_array()) {
@@ -457,14 +457,14 @@ mod tests {
         image::RgbImage::from_pixel(8, 8, image::Rgb([28, 30, 31]))
             .save(&legacy)
             .unwrap();
-        assert_eq!(load_thumbnail(&cache, &key).unwrap().size, [8, 8]);
+        assert_eq!(load_thumbnail(&cache, &key).unwrap().resolution(), [8, 8]);
 
         let source = root.path().join("source.png");
         image::RgbaImage::from_pixel(8, 8, image::Rgba([220, 80, 40, 128]))
             .save(&source)
             .unwrap();
         create_thumbnail(&source, &cache, &key).unwrap();
-        assert_eq!(load_thumbnail(&cache, &key).unwrap().pixels[0].a(), 128);
+        assert_eq!(load_thumbnail(&cache, &key).unwrap().pixels()[0].a(), 128);
         assert!(legacy.is_file());
     }
 }

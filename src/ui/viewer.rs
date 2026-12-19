@@ -297,6 +297,12 @@ struct Toast {
     keep_on_slideshow: bool,
 }
 
+struct FolderIssue {
+    error: media::FolderError,
+    dismissed: bool,
+    notice_top: Option<f32>,
+}
+
 #[derive(Clone, Copy)]
 enum CanvasDrag {
     Window,
@@ -338,6 +344,7 @@ pub struct Viewer {
     folder: Option<PathBuf>,
     listing: Option<u64>,
     folder_watch: Option<u64>,
+    folder_issue: Option<FolderIssue>,
     tickets: [Option<Ticket>; 2],
     prefetch_ticket: Option<Ticket>,
     prefetch_blocked: HashSet<PathBuf>,
@@ -560,6 +567,7 @@ impl Viewer {
             folder: None,
             listing: None,
             folder_watch: None,
+            folder_issue: None,
             tickets: [None, None],
             prefetch_ticket: None,
             prefetch_blocked: HashSet::new(),
@@ -1082,6 +1090,9 @@ impl eframe::App for Viewer {
         if let Some(request) = crate::platform::mac_open::take() {
             match request {
                 crate::app::OpenRequest::Here(path) => self.open(path),
+                crate::app::OpenRequest::New(Some(path)) if self.can_reconnect_folder(&path) => {
+                    self.open_from_user(path);
+                }
                 crate::app::OpenRequest::New(path) => {
                     #[cfg(not(test))]
                     if let Some(path) = path
@@ -1108,7 +1119,7 @@ impl eframe::App for Viewer {
             #[cfg(all(target_os = "macos", not(test)))]
             let permission_error = crate::platform::mac_access::remember(&path).err();
             #[cfg(all(target_os = "macos", not(test)))]
-            if permission_error.is_some() {
+            if permission_error.is_some() && !self.can_reconnect_folder(&path) {
                 self.open(path);
             } else {
                 self.open_from_user(path);
@@ -1170,6 +1181,7 @@ impl eframe::App for Viewer {
         if self.settings_open {
             self.toast.take_if(|toast| !toast.keep_on_slideshow);
         }
+        self.folder_notice(ctx);
         self.canvas(root);
         if chrome {
             self.top(ctx);

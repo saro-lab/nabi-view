@@ -188,11 +188,11 @@ impl Cache {
         image: &egui::ColorImage,
         original_size: [u32; 2],
     ) -> io::Result<()> {
-        let [width, height] = image.size;
+        let [width, height] = image.resolution();
         let pixels = width.checked_mul(height).ok_or_else(invalid)?;
         if pixels == 0
             || pixels as u64 > MAX_PIXELS
-            || pixels != image.pixels.len()
+            || pixels != image.pixels().len()
             || original_size.contains(&0)
             || original_size.iter().any(|&v| v > 262_144)
             || u64::from(original_size[0]) * u64::from(original_size[1]) > 1_000_000_000
@@ -200,7 +200,7 @@ impl Cache {
             return Ok(());
         }
         let mut rgba = Vec::with_capacity(pixels * 4);
-        for pixel in &image.pixels {
+        for pixel in image.pixels() {
             rgba.extend(pixel.to_srgba_unmultiplied());
         }
         let mut encoded = Vec::new();
@@ -576,7 +576,7 @@ mod tests {
         cache.store(&key, &pixels(), [20, 10]).unwrap();
         let loaded = cache.load(&key).unwrap();
         assert_eq!(loaded.original_size, [20, 10]);
-        assert_eq!(loaded.image.pixels, pixels().pixels);
+        assert_eq!(loaded.image.pixels(), pixels().pixels());
 
         let disabled = Cache::new(cache.root().to_owned(), 0);
         assert!(disabled.key(&source, 512).is_none());
@@ -601,7 +601,7 @@ mod tests {
         cache.store(&key, &pixels(), [20, 10]).unwrap();
         let loaded = cache.load(&key).unwrap();
         assert_eq!(loaded.original_size, [20, 10]);
-        assert_eq!(loaded.image.pixels, pixels().pixels);
+        assert_eq!(loaded.image.pixels(), pixels().pixels());
         assert!(cache.load(&cache.key(&source, 1024).unwrap()).is_none());
         fs::write(&source, b"different source").unwrap();
         assert!(cache.load(&key).is_none());

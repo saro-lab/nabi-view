@@ -4,6 +4,9 @@
 #include <sys/file.h>
 #include <sys/stat.h>
 #include <fcntl.h>
+#include <limits.h>
+#include <stdlib.h>
+#include <string.h>
 #include <unistd.h>
 
 @class NabiReadLease;
@@ -13,6 +16,7 @@ extern int nabi_access_referenced(const char *original, const char *current);
 extern void nabi_access_references_refresh(void);
 static NSMutableArray<NSURL *> *pendingURLs;
 static NSMutableDictionary<NSString *, NabiReadLease *> *temporaryLeases;
+static NSMapTable<NSString *, NabiReadLease *> *activeSelections;
 static const NSUInteger maxRegistryBytes = 8 * 1024 * 1024;
 static const NSUInteger maxBookmarks = 1024;
 
@@ -181,7 +185,11 @@ static BOOL rememberURL(NSURL *url, char **error) {
             @"used": @([NSDate timeIntervalSinceReferenceDate])} mutableCopy];
         trimRegistry(entries, path);
         saved = saveRegistry(entries, error);
-        if (saved) cleanupGrantLocks(entries);
+        if (saved) {
+            [temporaryLeases removeObjectForKey:path];
+            [activeSelections removeObjectForKey:path];
+            cleanupGrantLocks(entries);
+        }
     }
     flock(lock, LOCK_UN); close(lock);
     return saved;
@@ -192,6 +200,11 @@ static void holdTemporary(NSURL *url) {
     NabiReadLease *lease = [NabiReadLease new]; lease.url = url;
     lease.started = [url startAccessingSecurityScopedResource];
     temporaryLeases[url.path.stringByStandardizingPath] = lease;
+}
+static void trackSelection(NabiReadLease *lease) {
+    // Workers may resolve the same URL again while the viewer owns its one-time lease.
+    if (!activeSelections) activeSelections = [NSMapTable strongToWeakObjectsMapTable];
+    [activeSelections setObject:lease forKey:lease.url.path.stringByStandardizingPath];
 }
 
 int nabi_access_configure(const char *directory, char **error) {
@@ -233,7 +246,9 @@ int nabi_access_select(const char *initial, const char *extensions, bool folder,
         NSOpenPanel *panel = [NSOpenPanel openPanel];
         panel.canChooseDirectories = folder; panel.canChooseFiles = !folder;
         panel.allowsMultipleSelection = !folder;
-        if (initial) {
+        if (initial && folder) {
+            panel.directoryURL = [NSURL fileURLWithFileSystemRepresentation:initial isDirectory:YES relativeToURL:nil];
+        } else if (initial) {
             NSURL *url = fileURL(initial);
             NSNumber *directory = nil; [url getResourceValue:&directory forKey:NSURLIsDirectoryKey error:nil];
             panel.directoryURL = directory.boolValue ? url : url.URLByDeletingLastPathComponent;
@@ -259,7 +274,7 @@ int nabi_access_select(const char *initial, const char *extensions, bool folder,
             lease.started = [url startAccessingSecurityScopedResource];
             @synchronized(NabiReadLease.class) {
                 char *warning = NULL;
-                rememberURL(url, &warning);
+                if (!rememberURL(url, &warning)) trackSelection(lease);
                 if (warning) { if (error && !*error) *error = warning; else free(warning); }
                 int lock = lockRegistry(NULL);
                 NSDictionary *entries = lock >= 0 ? loadRegistry(NULL) : nil;
@@ -297,6 +312,39 @@ bool nabi_access_temporary(const char *path) {
         return temporaryLeases[fileURL(path).path.stringByStandardizingPath] != nil;
     }}
 }
+static BOOL containsReadableFile(NSURL *folder, NSURL *file) {
+    char root[PATH_MAX], target[PATH_MAX];
+    struct stat info;
+    const char *path = file.fileSystemRepresentation;
+    if (!folder.fileSystemRepresentation || !path || lstat(path, &info) || !S_ISREG(info.st_mode)
+        || !realpath(folder.fileSystemRepresentation, root) || !realpath(path, target)) return NO;
+    size_t length = strlen(root);
+    return !strncmp(root, target, length) && (length == 1 || target[length] == '/') && readable(file);
+}
+static NabiReadLease *folderLeaseForFile(NSURL *file, NSDictionary *entries, NSURLBookmarkResolutionOptions options) {
+    NSString *parent = file.path.stringByStandardizingPath.stringByDeletingLastPathComponent;
+    while (parent.length) {
+        NabiReadLease *active = [activeSelections objectForKey:parent];
+        if (active && containsReadableFile(active.url, file)) return active;
+        for (NSString *key in entries) {
+            NSDictionary *record = entries[key];
+            if (![record[@"directory"] boolValue]
+                || (![key isEqualToString:parent] && ![record[@"resolved"] isEqualToString:parent])) continue;
+            NSURL *url = [NSURL URLByResolvingBookmarkData:record[@"bookmark"] options:options
+                relativeToURL:nil bookmarkDataIsStale:NULL error:nil];
+            if (!url) continue;
+            NabiReadLease *lease = [NabiReadLease new];
+            lease.url = url; lease.started = [url startAccessingSecurityScopedResource];
+            if (containsReadableFile(url, file)) {
+                lease.grantLock = lockGrant(record, LOCK_SH);
+                return lease;
+            }
+        }
+        if ([parent isEqualToString:@"/"]) break;
+        parent = parent.stringByDeletingLastPathComponent;
+    }
+    return nil;
+}
 int nabi_access_resolve(const char *path, bool libraryCheck, char **resolved, void **handle, char **error) {
     @autoreleasepool { @synchronized(NabiReadLease.class) {
         if (!resolved || !handle || !path) return 1;
@@ -304,6 +352,17 @@ int nabi_access_resolve(const char *path, bool libraryCheck, char **resolved, vo
         NSURL *requested = fileURL(path);
         if (!requested) return 1;
         NSString *wanted = requested.path.stringByStandardizingPath;
+        NabiReadLease *temporary = temporaryLeases[wanted] ?: [activeSelections objectForKey:wanted];
+        if (temporary && !libraryCheck) {
+            [temporaryLeases removeObjectForKey:wanted];
+            if (readable(temporary.url)) {
+                *resolved = strdup(temporary.url.fileSystemRepresentation);
+                if (!*resolved) return 1;
+                *handle = (__bridge_retained void *)temporary;
+                trackSelection(temporary);
+                return 0;
+            }
+        }
         int lock = registryPath ? lockRegistry(error) : -1;
         NSMutableDictionary *entries = lock >= 0 ? loadRegistry(error) : nil;
         if (libraryCheck && registryPath && !entries) {
@@ -318,12 +377,11 @@ int nabi_access_resolve(const char *path, bool libraryCheck, char **resolved, vo
                 }
             }
         }
-        NabiReadLease *temporary = temporaryLeases[wanted];
-        NSURL *url = temporary ? temporary.url : requested;
+        NSURL *url = requested;
         BOOL stale = NO;
+        NSURLBookmarkResolutionOptions options = NSURLBookmarkResolutionWithoutUI | NSURLBookmarkResolutionWithoutMounting;
+        if (sandboxed()) options |= NSURLBookmarkResolutionWithSecurityScope;
         if (selected) {
-            NSURLBookmarkResolutionOptions options = NSURLBookmarkResolutionWithoutUI | NSURLBookmarkResolutionWithoutMounting;
-            if (sandboxed()) options |= NSURLBookmarkResolutionWithSecurityScope;
             NSError *cause = nil;
             url = [NSURL URLByResolvingBookmarkData:entries[selected][@"bookmark"] options:options relativeToURL:nil bookmarkDataIsStale:&stale error:&cause];
             if (libraryCheck && !url && missingFileError(cause)) {
@@ -338,8 +396,16 @@ int nabi_access_resolve(const char *path, bool libraryCheck, char **resolved, vo
         lease.url = url; lease.started = url && [url startAccessingSecurityScopedResource];
         BOOL needsReadAccess = selected != nil || (!libraryCheck && sandboxed());
         if (!url || (needsReadAccess && !readable(url))) {
-            if (lock >= 0) { flock(lock, LOCK_UN); close(lock); }
-            fail(error, @"Access to this file or folder was lost. Choose it again to restore access."); return 1;
+            // Never substitute a same-named file at a moved document's old location.
+            BOOL sameFile = selected && ![entries[selected][@"directory"] boolValue]
+                && [matched isEqualToString:wanted]
+                && [(url ? currentPath(url) : entries[selected][@"resolved"]) isEqualToString:wanted];
+            lease = sameFile ? folderLeaseForFile(requested, entries, options) : nil;
+            if (!lease) {
+                if (lock >= 0) { flock(lock, LOCK_UN); close(lock); }
+                fail(error, @"Access to this file or folder was lost. Choose it again to restore access."); return 1;
+            }
+            selected = nil;
         }
         NSString *destination = wanted;
         if (selected) {
@@ -364,11 +430,10 @@ int nabi_access_resolve(const char *path, bool libraryCheck, char **resolved, vo
         if (lock >= 0) { flock(lock, LOCK_UN); close(lock); }
         *resolved = strdup([[NSFileManager defaultManager] fileSystemRepresentationWithPath:destination]);
         *handle = (__bridge_retained void *)lease;
-        if (temporary && !libraryCheck) [temporaryLeases removeObjectForKey:wanted];
         return *resolved ? 0 : 1;
     }}
 }
-int nabi_access_pick(const char *previous, bool folder, char **selected, char **error) {
+int nabi_access_pick(const char *previous, bool folder, const char *prompt, char **selected, char **error) {
     @autoreleasepool {
         if (![NSThread isMainThread] || !selected) return 1;
         *selected = NULL;
@@ -390,7 +455,7 @@ int nabi_access_pick(const char *previous, bool folder, char **selected, char **
         NSOpenPanel *panel = [NSOpenPanel openPanel];
         panel.canChooseDirectories = folder; panel.canChooseFiles = !folder;
         panel.allowsMultipleSelection = NO;
-        panel.message = @"Choose the file or folder again to restore access. Cancel keeps the current image and saved entry.";
+        panel.message = [NSString stringWithUTF8String:prompt];
         NSURL *hint = matched ? [NSURL fileURLWithPath:matched] : fileURL(previous);
         panel.directoryURL = folder ? hint : hint.URLByDeletingLastPathComponent;
         if ([panel runModal] != NSModalResponseOK) return 2;

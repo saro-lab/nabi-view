@@ -575,7 +575,7 @@ mod cache_disabled_tests {
                     .unwrap()
                     .result
                     .unwrap();
-                assert_eq!(pixels.size, [2, 1]);
+                assert_eq!(pixels.resolution(), [2, 1]);
                 assert!(stored.is_none());
             }
             assert!(!directory.exists(), "queued work wrote disabled thumbnails");
@@ -646,8 +646,8 @@ mod cache_disabled_tests {
                 written: stored,
                 ..
             } = done.result.unwrap();
-            assert_eq!(pixels.size, [1, 1]);
-            assert_eq!(pixels.pixels[0].a(), 128);
+            assert_eq!(pixels.resolution(), [1, 1]);
+            assert_eq!(pixels.pixels()[0].a(), 128);
             assert!(stored.is_none());
         }
         assert!(!cache.exists(), "disabled cache wrote a thumbnail");
@@ -1152,7 +1152,7 @@ impl Viewer {
                 }
             };
             let shown = fallback.as_ref().unwrap_or(&done.shown).clone();
-            let needed = pixels.pixels.len().saturating_mul(4);
+            let needed = pixels.pixels().len().saturating_mul(4);
             let displayed = if thumbnails.textures.contains_key(&shown) {
                 thumbnails.required_bytes.remove(&done.shown);
                 true
@@ -1676,7 +1676,7 @@ fn paint_thumbnail(
         chrome_icons::paint(painter, rect.center(), "folder", MUTED, false);
         return;
     };
-    let size = texture.size_vec2();
+    let size = texture.resolution_vec2();
     if size.x <= 0. || size.y <= 0. {
         return;
     }

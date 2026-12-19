@@ -12,9 +12,9 @@ use eframe::egui;
 use std::path::Path;
 use std::path::PathBuf;
 
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "windows", target_os = "linux"))]
 pub(crate) const APP_ICON_PNG: &[u8] = include_bytes!("../platforms/windows/nabi-icon-256.png");
-#[cfg(not(target_os = "windows"))]
+#[cfg(not(any(target_os = "windows", target_os = "linux")))]
 pub(crate) const APP_ICON_PNG: &[u8] = include_bytes!("../assets/icons/png/nabi-icon-256.png");
 
 pub(crate) fn is_mobile() -> bool {
@@ -83,6 +83,19 @@ pub(crate) fn launch_viewer(path: Option<&Path>) -> Result<(), String> {
 }
 
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
+fn desktop_icon() -> egui::IconData {
+    #[cfg(target_os = "macos")]
+    if std::env::current_exe().is_ok_and(|exe| {
+        exe.parent()
+            .is_some_and(|dir| dir.ends_with("Contents/MacOS"))
+    }) {
+        // An empty icon tells eframe to leave the adaptive Dock icon to macOS.
+        return egui::IconData::default();
+    }
+    eframe::icon_data::from_png_bytes(APP_ICON_PNG).expect("bundled application icon")
+}
+
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 pub fn run_desktop() -> eframe::Result {
     crate::platform::fonts::prepare();
     let mut args = std::env::args_os()
@@ -119,9 +132,7 @@ pub fn run_desktop() -> eframe::Result {
     };
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_icon(
-                eframe::icon_data::from_png_bytes(APP_ICON_PNG).expect("bundled application icon"),
-            )
+            .with_icon(desktop_icon())
             .with_app_id("saro.nabi.view")
             .with_decorations(preview)
             .with_has_shadow(preview)

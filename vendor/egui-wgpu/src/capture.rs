@@ -83,6 +83,7 @@ impl CaptureState {
                 | wgpu::TextureUsages::TEXTURE_BINDING
                 | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
 
         let padding = BufferPadding::new(
@@ -211,7 +212,7 @@ impl CaptureState {
             wgpu::TextureFormat::Bgra8Unorm => [2, 1, 0, 3],
             _ => {
                 log::error!(
-                    "Screen can't be captured unless the surface format is Rgba8Unorm or Bgra8Unorm. Current surface format is {format:?}"
+                    "Screen can't be captured unless the surface format is Rgba8Unorm, Bgra8Unorm or Rgba16Float. Current surface format is {format:?}"
                 );
                 return;
             }
@@ -231,8 +232,11 @@ impl CaptureState {
                     return;
                 }
             };
+            // Copy each row out in one go before reading single bytes: the mapped memory may not
+            // be cached by the CPU, and then reading it byte by byte is very slow (#9021).
+            let mut row = vec![0; padding.unpadded_bytes_per_row as usize];
             for padded_row in mapped_range.chunks(padding.padded_bytes_per_row as usize) {
-                let row = &padded_row[..padding.unpadded_bytes_per_row as usize];
+                row.copy_from_slice(&padded_row[..padding.unpadded_bytes_per_row as usize]);
                 if format == wgpu::TextureFormat::Rgba16Float {
                     for color in row.chunks_exact(8) {
                         let channel = |i: usize| {
@@ -259,7 +263,7 @@ impl CaptureState {
                     }
                     continue;
                 }
-                for color in row.chunks(4) {
+                for color in row.chunks_exact(4) {
                     pixels.push(epaint::Color32::from_rgba_premultiplied(
                         color[to_rgba[0]],
                         color[to_rgba[1]],

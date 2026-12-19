@@ -1,35 +1,34 @@
-"""Package the shared butterfly for the additional inset used by the Mac App Store."""
+"""Compile the shared Apple icon before signing either macOS distribution."""
 
-import struct
+import os
+from pathlib import Path
+import plistlib
 import subprocess
 import sys
-import tempfile
-from pathlib import Path
 
 
-def chunk_header(kind, payload):
-    return struct.pack(">4sI", kind, 8 + len(payload))
+def install_icon(app):
+    contents = app / "Contents"
+    resources = contents / "Resources"
+    xcode = Path("/Applications/Xcode.app/Contents/Developer")
+    if "DEVELOPER_DIR" not in os.environ and (xcode / "usr/bin/ictool").is_file():
+        os.environ["DEVELOPER_DIR"] = str(xcode)
+    if subprocess.run(["xcrun", "--find", "ictool"], capture_output=True).returncode:
+        subprocess.run([sys.executable, "build/package_resources.py", "--macos", resources], check=True)
+        return
 
-
-def make_store_icon(source, destination):
-    frames = {b"ic07": 128, b"ic08": 256, b"ic09": 512, b"ic10": 1024,
-              b"ic11": 32, b"ic12": 64, b"ic13": 256, b"ic14": 512}
-    with tempfile.TemporaryDirectory() as tmp:
-        master = Path(tmp) / "master.png"
-        subprocess.run(["sips", "--cropToHeightWidth", "864", "864", source,
-                        "--out", master], check=True, stdout=subprocess.DEVNULL)
-        images = {}
-        for size in sorted(set(frames.values())):
-            frame = Path(tmp) / f"{size}.png"
-            subprocess.run(["sips", "--resampleHeightWidth", str(size), str(size),
-                            master, "--out", frame], check=True, stdout=subprocess.DEVNULL)
-            images[size] = frame.read_bytes()
-    entries = [(kind, images[size]) for kind, size in frames.items()]
-    table = b"".join(chunk_header(kind, image) for kind, image in entries)
-    entries.insert(0, (b"TOC ", table))
-    body = b"".join(chunk_header(kind, image) + image for kind, image in entries)
-    destination.write_bytes(chunk_header(b"icns", body) + body)
+    plist = contents / "Info.plist"
+    info = plistlib.loads(plist.read_bytes())
+    partial = app.parent / "icon-info.plist"
+    subprocess.run([
+        "xcrun", "actool", "platforms/ios/AppIcon.icon", "--compile", resources,
+        "--platform", "macosx", "--minimum-deployment-target", info["LSMinimumSystemVersion"],
+        "--app-icon", "AppIcon", "--output-partial-info-plist", partial,
+        "--output-format", "human-readable-text",
+    ], check=True)
+    info.update(plistlib.loads(partial.read_bytes()))
+    plist.write_bytes(plistlib.dumps(info))
 
 
 if __name__ == "__main__":
-    make_store_icon(Path(sys.argv[1]), Path(sys.argv[2]))
+    install_icon(Path(sys.argv[1]))

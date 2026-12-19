@@ -207,9 +207,10 @@ pub(crate) fn provider_thumbnail(
     if !active() {
         return Err("Cancelled".into());
     }
-    if image.size.contains(&0)
-        || image.size.iter().any(|&edge| edge > max_side as usize)
-        || image.size[0].checked_mul(image.size[1]) != Some(image.pixels.len())
+    let size = image.resolution();
+    if size.contains(&0)
+        || size.iter().any(|&edge| edge > max_side as usize)
+        || size[0].checked_mul(size[1]) != Some(image.pixels().len())
     {
         return Err("Invalid provider thumbnail.".into());
     }

@@ -387,12 +387,7 @@ fn svg_region(
     max_side: u32,
     live: &dyn Fn() -> bool,
 ) -> Result<egui::ColorImage, String> {
-    let mut options = resvg::usvg::Options::default();
-    options.image_href_resolver.resolve_string = Box::new(|_, _| None);
-    options.fontdb_mut().load_system_fonts();
-    let tree =
-        resvg::usvg::Tree::from_data(&std::fs::read(path).map_err(|e| e.to_string())?, &options)
-            .map_err(|e| e.to_string())?;
+    let tree = super::read_svg(path)?;
     let size = tree.size().to_int_size();
     if !area.valid([size.width(), size.height()]) {
         return Err("SVG dimensions changed".into());
@@ -695,6 +690,34 @@ mod tests {
         }
     }
     #[test]
+    fn svg_display_and_crop_ignore_external_images_but_keep_vector_pixels() {
+        let dir = tempfile::tempdir().unwrap();
+        let external = dir.path().join("external.png");
+        image::RgbaImage::from_pixel(1, 1, image::Rgba([0, 255, 0, 255]))
+            .save(&external)
+            .unwrap();
+        let path = dir.path().join("test.svg");
+        std::fs::write(
+            &path,
+            format!(
+                r#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="2" height="1">
+                    <image xlink:href="{}" width="1" height="1"/>
+                    <rect x="1" width="1" height="1" fill="red"/>
+                </svg>"#,
+                external.display()
+            ),
+        )
+        .unwrap();
+        let full = super::super::decode_still(&path, 2).unwrap();
+        let crop = decode(&path, Area::full([2, 1]), 2, &|| true).unwrap().0;
+        assert_eq!(
+            full.image.pixels(),
+            [egui::Color32::TRANSPARENT, egui::Color32::RED]
+        );
+        assert_eq!(crop, full.image);
+    }
+
+    #[test]
     fn png_region_preserves_native_pixels_alpha_and_cancellation() {
         let temp = tempfile::tempdir().unwrap();
         let path = temp.path().join("large.png");
@@ -719,7 +742,7 @@ mod tests {
         assert!(decode(&path, area, 4096, &|| false).is_err());
         let frame = png_preview(&path, 64, &|| true).unwrap().unwrap();
         assert_eq!(frame.original_size, [320, 240]);
-        assert_eq!(frame.image.size, [64, 48]);
+        assert_eq!(frame.image.resolution(), [64, 48]);
     }
     #[test]
     fn hdr_png_keeps_16_bit_pq_values_and_native_region() {
@@ -796,10 +819,10 @@ mod tests {
         eprintln!(
             "67 MP PNG preview: {:?}, {} retained RGBA bytes",
             begin.elapsed(),
-            frame.image.pixels.len() * 4
+            frame.image.pixels().len() * 4
         );
         assert_eq!(frame.original_size, [8193, 8193]);
-        assert_eq!(frame.image.size, [256, 256]);
+        assert_eq!(frame.image.resolution(), [256, 256]);
         let begin = Instant::now();
         let (image, _) = decode(
             &path,
@@ -816,11 +839,11 @@ mod tests {
         eprintln!(
             "67 MP PNG native crop: {:?}, {} retained RGBA bytes",
             begin.elapsed(),
-            image.pixels.len() * 4
+            image.pixels().len() * 4
         );
-        assert_eq!(image.size, [91, 73]);
+        assert_eq!(image.resolution(), [91, 73]);
         assert_eq!(
-            image.pixels[0],
+            image.pixels()[0],
             egui::Color32::from_rgb(7001u32 as u8, 72, 110)
         );
     }
@@ -862,7 +885,7 @@ mod tests {
             } else {
                 let frame = png_preview(&path, 2048, &|| true).unwrap().unwrap();
                 std::hint::black_box(&frame.image);
-                frame.image.size
+                frame.image.resolution()
             };
             assert_eq!(size, [2048, 1365]);
             samples.push(start.elapsed().as_secs_f64() * 1000.);

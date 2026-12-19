@@ -118,3 +118,45 @@ pub unsafe extern "C" fn nabi_preview_free(output: *mut NabiPreview) {
     image.width = 0;
     image.height = 0;
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use image::ImageEncoder;
+
+    #[test]
+    fn byte_preview_recovers_from_truncated_png_and_releases_straight_rgba() {
+        let pixels = [255, 0, 0, 128, 0, 0, 255, 255];
+        let mut png = Vec::new();
+        image::codecs::png::PngEncoder::new(&mut png)
+            .write_image(&pixels, 2, 1, image::ExtendedColorType::Rgba8)
+            .unwrap();
+        let mut output = NabiPreview {
+            width: 0,
+            height: 0,
+            length: 0,
+            rgba: ptr::null_mut(),
+        };
+        let assert_empty = |image: &NabiPreview| {
+            assert!(image.rgba.is_null());
+            assert_eq!((image.width, image.height, image.length), (0, 0, 0));
+        };
+        // SAFETY: each call borrows a valid slice and an empty output for its duration.
+        let decode = |bytes: &[u8], output: &mut NabiPreview| unsafe {
+            nabi_preview_decode_bytes(bytes.as_ptr(), bytes.len(), c"png".as_ptr(), 2, output)
+        };
+        assert_eq!(decode(&png[..8], &mut output), 2);
+        assert_empty(&output);
+        assert_eq!(decode(&png, &mut output), 0);
+        drop(png);
+        assert_eq!((output.width, output.height, output.length), (2, 1, 8));
+        assert!(!output.rgba.is_null());
+        // SAFETY: the successful decode owns the buffer until it is freed exactly once.
+        unsafe {
+            let rgba = std::slice::from_raw_parts(output.rgba, output.length);
+            assert_eq!(rgba, pixels);
+            nabi_preview_free(&mut output);
+        }
+        assert_empty(&output);
+    }
+}

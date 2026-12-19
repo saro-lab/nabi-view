@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="launcher_background">#F9F9F6</color>
+    <!-- Keep both foregrounds inside the 66dp circle after the wing-tip offset. -->
+    <fraction name="launcher_left">11.9444%</fraction>
+    <fraction name="launcher_right">11.3889%</fraction>
+    <fraction name="launcher_top">13.9815%</fraction>
+    <fraction name="launcher_bottom">9.3519%</fraction>
+</resources>

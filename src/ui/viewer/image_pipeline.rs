@@ -19,6 +19,35 @@ impl Viewer {
             .any(|path| !self.pictures.contains_key(path) && !self.failures.contains_key(path))
     }
 
+    pub(super) fn retry_image_at(&mut self, index: usize) {
+        if let Some(path) = self.files.get(index) {
+            self.failures.remove(path);
+            self.thumb_errors.remove(path);
+        }
+    }
+
+    pub(super) fn retry_focused_images(&mut self) {
+        if self.failures.is_empty() && self.thumb_errors.is_empty() {
+            return;
+        }
+        let (first, last) = self.focus_span();
+        for index in first..=last {
+            self.retry_image_at(index);
+        }
+    }
+
+    fn cancel_folder_requests(&mut self) {
+        for (slot, ticket) in self.tickets.iter_mut().enumerate() {
+            if ticket.take().is_some() {
+                self.media.clear_slot(slot);
+            }
+        }
+        if self.thumb_ticket.take().is_some() {
+            self.media.clear_thumbnail();
+        }
+        self.cancel_prefetch();
+    }
+
     pub(super) fn queue_images(&mut self) {
         #[cfg(any(target_os = "ios", test))]
         if self.ios_photos_refreshing() {
@@ -71,8 +100,10 @@ impl Viewer {
                 pic.last_used = self.frame;
                 if pic.requested >= limit
                     || pic.original.iter().copied().max().unwrap_or(0) <= pic.requested
-                    || (pic.animation.is_none() && (self.zoom_override.is_some()
-                        || self.settings.view_mode == "actual" || self.zoom > 1.1))
+                    || (pic.animation.is_none()
+                        && (self.zoom_override.is_some()
+                            || self.settings.view_mode == "actual"
+                            || self.zoom > 1.1))
                 {
                     if self.tickets[slot].as_ref().is_some_and(|t| &t.1 != path) {
                         self.media.clear_slot(slot);
@@ -444,6 +475,7 @@ impl Viewer {
         self.page_sizes.retain(|p, _| valid(p));
         self.prefetch_blocked.clear();
         self.disk_warmed.retain(valid);
+        self.held_prefetch.retain(|(_, path, _, _)| valid(path));
         if self.prefetch_ticket.as_ref().is_some_and(|t| !valid(&t.1)) {
             self.cancel_prefetch();
         }
@@ -481,10 +513,57 @@ impl Viewer {
         self.span_cache.get_mut().take();
         self.files = files;
         if self.files.is_empty() {
-            self.last_error.clear();
             self.presentation = Presentation::default();
             self.transition_waiting = false;
         }
+    }
+
+    pub(super) fn folder_result(
+        &mut self,
+        ctx: &egui::Context,
+        id: u64,
+        result: Result<media::FolderUpdate, media::FolderError>,
+    ) {
+        let mut update = match result {
+            Ok(update) => update,
+            Err(error) => {
+                if error == media::FolderError::AccessDenied {
+                    self.folder_watch = None;
+                }
+                self.folder_issue = Some(FolderIssue {
+                    error,
+                    dismissed: false,
+                    notice_top: None,
+                });
+                return;
+            }
+        };
+        let stamps = self.media.folder_stamps(id);
+        if let Some(issue) = self.folder_issue.take() {
+            // A newly authorized scan has no worker snapshot from before access was lost.
+            for (path, stamp) in &stamps {
+                if self
+                    .sorting
+                    .stamps
+                    .get(path)
+                    .is_some_and(|old| old != stamp)
+                {
+                    update.changed.push(path.clone());
+                }
+            }
+            if issue.error == media::FolderError::AccessDenied {
+                self.cancel_folder_requests();
+            }
+            self.failures.clear();
+            self.thumb_errors.clear();
+        }
+        self.sorting.stamps = stamps;
+        #[cfg(any(target_os = "ios", target_os = "android", test))]
+        if let Some(selection) = &self.mobile_selection {
+            selection.apply_sort_metadata(&mut self.sorting.stamps);
+        }
+        self.refresh_folder(update.files, &update.changed);
+        self.replay_pending_navigation(ctx);
     }
 
     fn prefetched_wanted(&self, path: &PathBuf, requested: u32) -> bool {
@@ -502,7 +581,7 @@ impl Viewer {
         frame: media::Frame,
         requested: u32,
     ) {
-        let large = frame.image.pixels.len() > LARGE_UPLOAD_PIXELS;
+        let large = frame.image.pixels().len() > LARGE_UPLOAD_PIXELS;
         let interacting = self.touch_gesture.active() || self.mobile_swipe.is_some();
         if interacting || (large && self.large_uploads > 0) {
             if self.held_prefetch.len() >= HELD_PREFETCH {
@@ -512,8 +591,8 @@ impl Viewer {
             ctx.request_repaint();
             return;
         }
-        let bytes =
-            frame.image.pixels.len() * 4 + frame.hdr.as_ref().map_or(0, |hdr| hdr.bytes() * 3 / 2);
+        let bytes = frame.image.pixels().len() * 4
+            + frame.hdr.as_ref().map_or(0, |hdr| hdr.bytes() * 3 / 2);
         if self.pictures.len() >= self.settings.cache_image_limit
             || self.cache_bytes().saturating_add(bytes) > self.cache_budget()
         {
@@ -555,7 +634,7 @@ impl Viewer {
             if !self.prefetched_wanted(&path, requested) {
                 continue;
             }
-            let large = frame.image.pixels.len() > LARGE_UPLOAD_PIXELS;
+            let large = frame.image.pixels().len() > LARGE_UPLOAD_PIXELS;
             if large && self.large_uploads > 0 {
                 self.held_prefetch.push_front((id, path, frame, requested));
                 ctx.request_repaint();
@@ -587,37 +666,19 @@ impl Viewer {
                     if self.listing == Some(id) && self.folder.as_ref() == Some(&path) =>
                 {
                     self.listing = None;
-                    match result {
-                        Ok(files) => {
-                            self.sorting.stamps = self.media.folder_stamps(id);
-                            #[cfg(any(target_os = "ios", target_os = "android", test))]
-                            if let Some(selection) = &self.mobile_selection {
-                                selection.apply_sort_metadata(&mut self.sorting.stamps);
-                            }
-                            self.refresh_folder(files, &[]);
-                            self.replay_pending_navigation(ctx);
-                        }
-                        Err(e) => {
-                            self.last_error = format!(
-                                "{e}   ·   Choose Open folder to browse neighboring images."
-                            )
-                        }
-                    }
+                    self.folder_result(
+                        ctx,
+                        id,
+                        result.map(|files| media::FolderUpdate {
+                            files,
+                            changed: Vec::new(),
+                        }),
+                    );
                 }
                 MediaEvent::FolderChanged { id, path, result }
                     if self.folder_watch == Some(id) && self.folder.as_ref() == Some(&path) =>
                 {
-                    match result {
-                        Ok(update) => {
-                            self.sorting.stamps = self.media.folder_stamps(id);
-                            #[cfg(any(target_os = "ios", target_os = "android", test))]
-                            if let Some(selection) = &self.mobile_selection {
-                                selection.apply_sort_metadata(&mut self.sorting.stamps);
-                            }
-                            self.refresh_folder(update.files, &update.changed);
-                        }
-                        Err(error) => self.last_error = error,
-                    }
+                    self.folder_result(ctx, id, result);
                 }
                 MediaEvent::Image { id, path, result } => {
                     let Some(slot) = self
@@ -673,7 +734,7 @@ impl Viewer {
                     }
                     match result {
                         Ok(frame) => {
-                            let bytes = frame.image.pixels.len() * 4
+                            let bytes = frame.image.pixels().len() * 4
                                 + frame.hdr.as_ref().map_or(0, |hdr| hdr.bytes() * 3 / 2);
                             self.trim_cache(bytes);
                             if self.cache_bytes().saturating_add(bytes) > self.cache_budget() {
@@ -834,8 +895,70 @@ mod tests {
         assert!(app.tickets[0].is_some());
         app.failures
             .insert(app.files[2].clone(), "Unreadable image".into());
+        app.slideshow = true;
         app.focus(2);
         assert!(app.tickets.iter().all(Option::is_none));
         assert!(!app.current_images_pending());
+        app.slideshow = false;
+        app.focus(1);
+        assert!(app.failures.contains_key(&app.files[2]));
+        app.focus(2);
+        assert_eq!(app.tickets[0].as_ref().map(|t| &t.1), Some(&app.files[2]));
+    }
+
+    #[test]
+    fn retry_is_limited_to_user_selection_or_folder_recovery() {
+        let ctx = egui::Context::default();
+        let mut app = Viewer::new(
+            &eframe::CreationContext::_new_kittest(ctx),
+            None,
+            Err(String::new()),
+        );
+        app.files = vec!["first.png".into(), "second.png".into(), "other.png".into()];
+        app.landscape = true;
+        app.settings.spread = true;
+        app.settings.cover = false;
+        for path in &app.files {
+            app.failures.insert(path.clone(), "Unavailable".into());
+            app.thumb_errors.insert(path.clone());
+        }
+        app.refresh_folder(app.files.clone(), &[]);
+        app.queue_images();
+        assert!(!app.current_images_pending());
+        assert_eq!(app.thumb_errors.len(), 3);
+
+        app.focus(0);
+        assert!(app.tickets.iter().all(Option::is_some));
+        assert_eq!(app.failures.len(), 1);
+        assert!(app.failures.contains_key(&app.files[2]));
+        assert_eq!(app.thumb_errors, HashSet::from([app.files[2].clone()]));
+        let pending = app.tickets.clone();
+        app.queue_images();
+        assert_eq!(app.tickets, pending);
+
+        let other = app.files[2].clone();
+        let id = app.media.request_thumbnail(other.clone(), 256);
+        app.thumb_ticket = Some((id, other));
+        app.folder_result(
+            &egui::Context::default(),
+            1,
+            Err(media::FolderError::AccessDenied),
+        );
+        app.folder_result(
+            &egui::Context::default(),
+            2,
+            Ok(media::FolderUpdate {
+                files: app.files.clone(),
+                changed: vec![],
+            }),
+        );
+        assert!(app.failures.is_empty());
+        assert!(app.thumb_errors.is_empty());
+        assert!(app.thumb_ticket.is_none());
+        assert!(app.tickets.iter().all(Option::is_none));
+        app.queue_images();
+        for (new, old) in app.tickets.iter().zip(pending) {
+            assert_ne!(new.as_ref().unwrap().0, old.unwrap().0);
+        }
     }
 }

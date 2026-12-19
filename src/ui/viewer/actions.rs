@@ -41,15 +41,23 @@ impl Viewer {
 
     #[cfg(all(target_os = "macos", not(test)))]
     fn pick_mac_source(&mut self, folder: bool) {
-        let initial = self
-            .archive_source()
-            .or(self.files.get(self.focus_index).map(PathBuf::as_path))
-            .or(self.folder.as_deref());
+        let initial = if folder {
+            self.archive_source()
+                .and_then(Path::parent)
+                .or(self.folder.as_deref())
+        } else {
+            self.archive_source()
+                .or(self.files.get(self.focus_index).map(PathBuf::as_path))
+                .or(self.folder.as_deref())
+        };
         let supported = [media::EXTENSIONS, crate::core::archive::EXTENSIONS].concat();
         match crate::platform::mac_access::select(folder, initial, &supported) {
             Ok(Some(selection)) => {
                 for access in selection.access {
-                    if selection.warning.is_some() {
+                    if folder && self.can_reconnect_folder(&access.path) {
+                        self.mac_access = Some(access);
+                        self.reconnect_folder();
+                    } else if selection.warning.is_some() {
                         let previous = self.mac_access.take();
                         self.open(access.path.clone());
                         if self.mac_access.is_some() {

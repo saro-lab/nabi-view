@@ -44,6 +44,7 @@ def notices(pkg, root):
         if pkg["name"] == "libsqlite3-sys" and rel.parts[0] == "sqlcipher":
             continue
         if (LICENSE_NAME.match(file.name) or
+            (pkg["name"] == "r-efi" and rel == Path("AUTHORS")) or
             any(part.lower() in ("licenses", "license", "licences") for part in rel.parts[:-1]) or
             str(rel) == explicit):
             files.add(file)
@@ -126,8 +127,9 @@ def catalog(packages):
             if hashlib.sha256(path.read_bytes()).hexdigest() != source["sha256"]:
                 raise ValueError(f"Upstream notice checksum mismatch: {path}")
             sources.append((source["url"], read_text(path)))
+        published_name = "zip" if pkg["name"] == "zip-apple" else pkg["name"]
         lines = [title, f"  Declared license: {pkg['license'] or pkg['license_file']}",
-                 f"  Package: https://crates.io/crates/{pkg['name']}/{pkg['version']}"]
+                 f"  Package: https://crates.io/crates/{published_name}/{pkg['version']}"]
         if pkg.get("repository"):
             lines.append(f"  Upstream: {pkg['repository']}")
         if pkg.get("authors"):

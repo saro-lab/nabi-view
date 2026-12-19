@@ -30,3 +30,16 @@ Desktop packages are in `target/package/`, DMGs in `target/dist/`, iOS simulator
 cargo run --locked --release
 cargo test --locked --release
 ```
+
+## Dependency regression tests
+
+Run these checks before and after a Cargo update. The workspace suite includes
+the preview extension and the patched text and GPU renderers. The Python tests
+check the locked credits and platform features for all five operating systems.
+
+```sh
+cargo fetch --locked
+cargo test --locked --release --workspace --lib --bins -- --test-threads=1
+python3 build/test-notices.py
+python3 build/notices.py
+```

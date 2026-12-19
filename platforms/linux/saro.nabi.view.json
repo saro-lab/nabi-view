@@ -39,7 +39,7 @@
         "install -m644 LICENSE THIRD_PARTY.md target/notices/THIRD_PARTY_NOTICES.txt /app/lib/nabi-view/",
         "install -Dm644 platforms/linux/saro.nabi.view.desktop /app/share/applications/saro.nabi.view.desktop",
         "install -Dm644 platforms/linux/saro.nabi.view.metainfo.xml /app/share/metainfo/saro.nabi.view.metainfo.xml",
-        "install -Dm644 assets/icons/png/nabi-icon-256.png /app/share/icons/hicolor/256x256/apps/saro.nabi.view.png",
+        "install -Dm644 /app/lib/nabi-view/icons/png/nabi-icon-256.png /app/share/icons/hicolor/256x256/apps/saro.nabi.view.png",
         "install -Dm755 target/release/nabi-thumbnailer /app/bin/nabi-thumbnailer",
         "install -Dm644 platforms/preview/linux/nabi-view.thumbnailer /app/share/thumbnailers/nabi-view.thumbnailer"
       ],

@@ -1,5 +1,5 @@
 {
-  "reviewed": "2026-11-12",
+  "reviewed": "2026-12-17",
   "packages": {
     "alloc-stdlib 0.2.4": {
       "sources": [
@@ -716,6 +716,96 @@
           "file": "gfx-rs-rspirv-8afc3d0a/LICENSE",
           "url": "https://github.com/gfx-rs/rspirv/blob/8afc3d0ac8e158128cd1410bb2e4b4c26ab11bb4/LICENSE",
           "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+        }
+      ]
+    },
+    "clipboard-win 5.5.0": {
+      "sources": [
+        {
+          "file": "DoumanAsh-clipboard-win-ed27008a/LICENSE",
+          "url": "https://github.com/DoumanAsh/clipboard-win/blob/a71229f8eab05000491982a0e6b4b3e66b3e0c6c/LICENSE",
+          "sha256": "c9bff75738922193e67fa726fa225535870d2aa1059f91452c411736284ad566"
+        }
+      ]
+    },
+    "ecolor 0.38.1": {
+      "sources": [
+        {
+          "file": "emilk-egui-841a328b/LICENSE-MIT",
+          "url": "https://github.com/emilk/egui/blob/4c9460b644b27168d16fdadf646f4390aab2250f/LICENSE-MIT",
+          "sha256": "95ca92f5f8ea5231f1580b3a2a799e8260af3114b900e1def5355a7f44bcf60c"
+        }
+      ]
+    },
+    "eframe 0.38.1": {
+      "sources": [
+        {
+          "file": "emilk-egui-841a328b/LICENSE-MIT",
+          "url": "https://github.com/emilk/egui/blob/4c9460b644b27168d16fdadf646f4390aab2250f/LICENSE-MIT",
+          "sha256": "95ca92f5f8ea5231f1580b3a2a799e8260af3114b900e1def5355a7f44bcf60c"
+        }
+      ]
+    },
+    "egui 0.38.1": {
+      "sources": [
+        {
+          "file": "emilk-egui-841a328b/LICENSE-MIT",
+          "url": "https://github.com/emilk/egui/blob/4c9460b644b27168d16fdadf646f4390aab2250f/LICENSE-MIT",
+          "sha256": "95ca92f5f8ea5231f1580b3a2a799e8260af3114b900e1def5355a7f44bcf60c"
+        }
+      ]
+    },
+    "egui-winit 0.38.1": {
+      "sources": [
+        {
+          "file": "emilk-egui-841a328b/LICENSE-MIT",
+          "url": "https://github.com/emilk/egui/blob/4c9460b644b27168d16fdadf646f4390aab2250f/LICENSE-MIT",
+          "sha256": "95ca92f5f8ea5231f1580b3a2a799e8260af3114b900e1def5355a7f44bcf60c"
+        }
+      ]
+    },
+    "egui_glow 0.38.1": {
+      "sources": [
+        {
+          "file": "emilk-egui-841a328b/LICENSE-MIT",
+          "url": "https://github.com/emilk/egui/blob/4c9460b644b27168d16fdadf646f4390aab2250f/LICENSE-MIT",
+          "sha256": "95ca92f5f8ea5231f1580b3a2a799e8260af3114b900e1def5355a7f44bcf60c"
+        }
+      ]
+    },
+    "emath 0.38.1": {
+      "sources": [
+        {
+          "file": "emilk-egui-841a328b/LICENSE-MIT",
+          "url": "https://github.com/emilk/egui/blob/4c9460b644b27168d16fdadf646f4390aab2250f/LICENSE-MIT",
+          "sha256": "95ca92f5f8ea5231f1580b3a2a799e8260af3114b900e1def5355a7f44bcf60c"
+        }
+      ]
+    },
+    "epaint_default_fonts 0.38.1": {
+      "sources": [
+        {
+          "file": "emilk-egui-841a328b/LICENSE-MIT",
+          "url": "https://github.com/emilk/egui/blob/4c9460b644b27168d16fdadf646f4390aab2250f/LICENSE-MIT",
+          "sha256": "95ca92f5f8ea5231f1580b3a2a799e8260af3114b900e1def5355a7f44bcf60c"
+        }
+      ]
+    },
+    "jni 0.22.5": {
+      "sources": [
+        {
+          "file": "jni-rs-jni-rs-5ae9458a/LICENSE-MIT",
+          "url": "https://github.com/jni-rs/jni-rs/blob/f396f5a9d21583e62df38d78bb66b705167bdde3/LICENSE-MIT",
+          "sha256": "fea1d5bf3dd71605ce5d7d2ff695c1837e914c77195e523a86b5391716477960"
+        }
+      ]
+    },
+    "jni-macros 0.22.5": {
+      "sources": [
+        {
+          "file": "jni-rs-jni-rs-5ae9458a/LICENSE-MIT",
+          "url": "https://github.com/jni-rs/jni-rs/blob/f396f5a9d21583e62df38d78bb66b705167bdde3/LICENSE-MIT",
+          "sha256": "fea1d5bf3dd71605ce5d7d2ff695c1837e914c77195e523a86b5391716477960"
         }
       ]
     }

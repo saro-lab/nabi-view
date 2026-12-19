@@ -419,6 +419,9 @@ impl<A: Read + Write + Seek> ZipWriter<A> {
     pub fn new_append_with_config(config: Config, mut readwriter: A) -> ZipResult<ZipWriter<A>> {
         readwriter.seek(SeekFrom::Start(0))?;
         let metadata = ZipArchive::get_metadata(config, &mut readwriter)?;
+        // `ZipArchive::get_metadata` leaves `readwriter` at the end of the central directory;
+        // seek back to its start so appended entries overwrite it instead of leaving a second one.
+        readwriter.seek(SeekFrom::Start(metadata.shared.dir_start))?;
         Ok(ZipWriter {
             inner: GenericZipWriter::Storer(MaybeEncrypted::Unencrypted(readwriter)),
             files: metadata.shared.files,
@@ -569,7 +572,7 @@ impl<A: Read + Write + Seek> ZipWriter<A> {
     /// # }
     ///```
     pub fn finish_into_readable(mut self) -> ZipResult<ZipArchive<A>> {
-        let central_start = self.finalize()?;
+        let (last_file_end, central_start) = self.finalize()?;
         let inner = self.close_writer()?;
         let comment = mem::take(&mut self.comment);
         let zip64_extensible_data_sector = mem::take(&mut self.zip64_extensible_data_sector);
@@ -579,6 +582,7 @@ impl<A: Read + Write + Seek> ZipWriter<A> {
             comment,
             zip64_extensible_data_sector,
             inner,
+            last_file_end,
             central_start,
         ))
     }
@@ -758,6 +762,7 @@ impl<W: Write + Seek> ZipWriter<W> {
             uncompressed_size: 0,
             language_encoding: None,
             encrypted_with_descriptor: None,
+            file_comment_raw: None,
         });
         if options.extended_options.validate_extra_fields()
             && let Some(extra_fields) = options.extended_options.extra_fields()
@@ -792,7 +797,7 @@ impl<W: Write + Seek> ZipWriter<W> {
             + mem::size_of::<ZipLocalEntryBlock>()
             + file_name_raw.len()
             + extra_fields.iter().map(|x| x.size(false)).sum::<usize>();
-        if entry_len >= (u16::MAX as usize) {
+        if entry_len > (u16::MAX as usize) {
             return Err(invalid!(
                 "ZipLocalBlock + filename + extra fields must be less than 64KiB when combined"
             ));
@@ -814,6 +819,7 @@ impl<W: Write + Seek> ZipWriter<W> {
             }
             file.file_comment = comment;
         }
+        file.file_comment_raw = raw_values.file_comment_raw;
         if let Some(language_encoding) = raw_values.language_encoding {
             file.flags
                 .set(ZipFlags::LanguageEncoding, language_encoding);
@@ -1284,7 +1290,7 @@ impl<W: Write + Seek> ZipWriter<W> {
         file: ZipFile<'_, R>,
         name: S,
     ) -> ZipResult<()> {
-        let options = Self::raw_copy_options(&file)?;
+        let options = Self::raw_copy_options(&file, true)?;
         let file_name = name.to_string();
         self.raw_copy_file_rename_internal(file, file_name.as_bytes(), options, None)
     }
@@ -1292,12 +1298,24 @@ impl<W: Write + Seek> ZipWriter<W> {
     /// The options a raw copy writes `file` with: its own, plus its comment and extra fields.
     fn raw_copy_options<R: Read>(
         file: &ZipFile<'_, R>,
+        preserve_timestamp: bool,
     ) -> ZipResult<FullFileOptions<'static, 'static>> {
         let mut options = file.options().into_full_options();
         if !file.comment().is_empty() {
             options = options.with_file_comment(file.comment());
         }
         for one_extra in file.extra_data_fields() {
+            // The writer computes the copy's own ZIP64 field from its sizes and offset; copying
+            // the source's as well would leave the entry with two.
+            if let ExtraField::Zip64ExtendedInformation(_) = one_extra {
+                continue;
+            }
+            if let ExtraField::ExtendedTimestamp(timestamp) = one_extra {
+                if preserve_timestamp {
+                    options = options.with_extended_timestamp(timestamp.mod_time(), None, None)?;
+                }
+                continue;
+            }
             let mut buff = Cursor::new(Vec::new());
             one_extra.write(&mut buff, false)?;
             let buff = buff.into_inner();
@@ -1314,19 +1332,38 @@ impl<W: Write + Seek> ZipWriter<W> {
     }
 
     /// `language_encoding` is the copied entry's own flag when `name` is its
-    /// stored name, or `None` for a new name, which derives the flag from it.
+    /// stored name, which keeps its comment as stored too, or `None` for a new
+    /// name, which derives the flag from it and writes the comment as UTF-8.
     ///
     /// An encrypted entry keeps its encrypted and data descriptor flags, and
     /// gets a data descriptor after its bytes when it had one, so it decrypts as
     /// before: the ZipCrypto header (or AES salt, verifier, and MAC) is in those
     /// bytes, and neither scheme binds the name.
-    fn raw_copy_file_rename_internal<R: Read, T: FileOptionExtension>(
+    fn raw_copy_file_rename_internal<R: Read>(
         &mut self,
         mut file: ZipFile<'_, R>,
         name: &[u8],
-        options: FileOptions<'_, '_, T>,
+        mut options: FullFileOptions<'static, 'static>,
         language_encoding: Option<bool>,
     ) -> ZipResult<()> {
+        // Drop any Info-ZIP Unicode Path (0x7075) extra field that would rename `name` on
+        // read-back (APPNOTE 4.6.9), matching `deep_copy_file` and `shallow_copy_file`.
+        const UNICODE_PATH: u16 = crate::format::extra_fields::ExtraFieldId::UnicodePath.as_u16();
+        let name_crc = crc32fast::hash(name).to_le_bytes();
+        if options.extended_options.extra_fields.iter().any(|field| {
+            field.header_id == UNICODE_PATH
+                && field.data.len() >= 5
+                && field.data[1..5] == name_crc
+                && field.data[5..] != *name
+        }) {
+            std::sync::Arc::make_mut(&mut options.extended_options.extra_fields).retain(|field| {
+                field.header_id != UNICODE_PATH
+                    || field.data.len() < 5
+                    || field.data[1..5] != name_crc
+                    || field.data[5..] == *name
+            });
+        }
+
         let raw_values = ZipRawValues {
             crc32: file.crc32(),
             compressed_size: file.compressed_size(),
@@ -1335,6 +1372,7 @@ impl<W: Write + Seek> ZipWriter<W> {
             encrypted_with_descriptor: file
                 .encrypted()
                 .then(|| file.flags().is_using_data_descriptor()),
+            file_comment_raw: language_encoding.and_then(|_| file.data.file_comment_raw.clone()),
         };
 
         self.start_entry(name, options, Some(raw_values))?;
@@ -1376,7 +1414,8 @@ impl<W: Write + Seek> ZipWriter<W> {
     ///
     /// The name is copied as stored: the same bytes, under the same language encoding flag. So a
     /// name in a legacy code page (Shift-JIS, GBK, CP866, ...) stays readable by tools that decode
-    /// it, where re-encoding the CP437 reading of [`ZipFile::name`] as UTF-8 would garble it.
+    /// it, where re-encoding the CP437 reading of [`ZipFile::name`] as UTF-8 would garble it. The
+    /// comment is copied as stored too (see [`ZipFile::comment_raw`]).
     ///
     /// ```no_run
     /// use std::fs::File;
@@ -1398,7 +1437,7 @@ impl<W: Write + Seek> ZipWriter<W> {
     /// }
     /// ```
     pub fn raw_copy_file<R: Read>(&mut self, file: ZipFile<'_, R>) -> ZipResult<()> {
-        let options = Self::raw_copy_options(&file)?;
+        let options = Self::raw_copy_options(&file, true)?;
         let file_name_raw = file.name_raw().to_owned();
         let language_encoding = file.flags().matching(ZipFlags::LanguageEncoding);
         self.raw_copy_file_rename_internal(file, &file_name_raw, options, Some(language_encoding))
@@ -1436,7 +1475,8 @@ impl<W: Write + Seek> ZipWriter<W> {
         last_modified_time: DateTime,
         unix_mode: Option<u32>,
     ) -> ZipResult<()> {
-        let mut options = Self::raw_copy_options(&file)?;
+        // Do not let the old extended timestamp override the requested modification time.
+        let mut options = Self::raw_copy_options(&file, false)?;
 
         options = options.last_modified_time(last_modified_time);
 
@@ -1594,6 +1634,7 @@ impl<W: Write + Seek> ZipWriter<W> {
             uncompressed_size,
             language_encoding: None,
             encrypted_with_descriptor: None,
+            file_comment_raw: None,
         };
 
         self.start_entry(&file_name, options, Some(raw_values))?;
@@ -1653,12 +1694,13 @@ impl<W: Write + Seek> ZipWriter<W> {
         Ok(())
     }
 
-    fn finalize(&mut self) -> ZipResult<u64> {
+    fn finalize(&mut self) -> ZipResult<(u64, u64)> {
         /// Longest stale tail that [`Self::finalize`] blanks in place rather than moving the footer.
         const STALE_FILL_MAX_LEN: u64 = 0xFF00;
         self.finish_file()?;
 
-        let (central_start, is_zip64) = self.write_central_and_footer()?;
+        let (last_file_end, is_zip64) = self.write_central_and_footer()?;
+        let mut central_start = last_file_end;
         if self.seek_possible {
             let writer = self.inner.try_inner_mut()?;
             let footer_end = writer.stream_position()?;
@@ -1680,7 +1722,7 @@ impl<W: Write + Seek> ZipWriter<W> {
                 // Data from an aborted file is past the end of the footer.
 
                 // Overwrite the magic so the footer is no longer valid.
-                writer.seek(SeekFrom::Start(central_start))?;
+                writer.seek(SeekFrom::Start(last_file_end))?;
                 writer.write_all(&0_u32.to_le_bytes())?;
                 let start_zip32_cde = footer_end
                     - (size_of::<Magic>() + size_of::<Zip32CDEBlock>()) as u64
@@ -1709,7 +1751,8 @@ impl<W: Write + Seek> ZipWriter<W> {
                 let central_and_footer_size = footer_end - central_start;
                 writer.seek(SeekFrom::End(-(central_and_footer_size as i64)))?;
                 #[cfg_attr(not(debug_assertions), allow(unused_variables))]
-                let (_, new_is_zip64) = self.write_central_and_footer()?;
+                let (new_central_start, new_is_zip64) = self.write_central_and_footer()?;
+                central_start = new_central_start;
                 #[cfg(debug_assertions)]
                 {
                     let archive_end = if new_is_zip64 && new_is_zip64 != is_zip64 {
@@ -1733,7 +1776,7 @@ impl<W: Write + Seek> ZipWriter<W> {
             }
         }
 
-        Ok(central_start)
+        Ok((last_file_end, central_start))
     }
 
     fn write_central_and_footer(&mut self) -> Result<(u64, bool), ZipError> {
@@ -2990,7 +3033,7 @@ fn update_aes_extra_field<W: Write + Seek>(
         *aes_vendor_version = new_version;
 
         if let Some(aes_start) = aes_extra_field_start {
-            writer.seek(SeekFrom::Start(*aes_start as u64))?;
+            writer.seek(SeekFrom::Start(*aes_start))?;
         } else {
             return Err(invalid!("The AES extra field should have a known start"));
         }
@@ -3007,6 +3050,27 @@ fn update_aes_extra_field<W: Write + Seek>(
 
 impl ZipFileData {
     fn replace_zip64_extra_field(&mut self, zip64: Option<ExtraField>) {
+        const ZIP64_ID: u16 = crate::extra_fields::UsedExtraField::Zip64ExtendedInfo.as_u16();
+        let is_zip64 = |field: &ExtraField| {
+            matches!(
+                field,
+                ExtraField::Zip64ExtendedInformation(_)
+                    | ExtraField::Custom(crate::extra_fields::CustomExtraField {
+                        header_id: ZIP64_ID,
+                        ..
+                    })
+            )
+        };
+
+        let mut zip64_indices = self
+            .extra_fields
+            .inner
+            .iter()
+            .enumerate()
+            .filter_map(|(index, field)| is_zip64(field).then_some(index));
+        let first_index = zip64_indices.next();
+        let second_index = zip64_indices.next();
+
         if let Some(ExtraField::Zip64ExtendedInformation(new_zip64)) = zip64.as_ref() {
             let new_zip64 = *new_zip64;
             if self.extra_fields.inner.is_empty() {
@@ -3014,45 +3078,33 @@ impl ZipFileData {
                     Box::new([ExtraField::Zip64ExtendedInformation(new_zip64)]);
                 return;
             }
-            if let Some(ExtraField::Zip64ExtendedInformation(old_zip64)) =
-                self.extra_fields.inner.first_mut()
-            {
-                *old_zip64 = new_zip64;
+            if let (Some(first), None) = (first_index, second_index) {
+                if first == 0 {
+                    self.extra_fields.inner[0] = ExtraField::Zip64ExtendedInformation(new_zip64);
+                } else {
+                    let moved_field = replace(
+                        &mut self.extra_fields.inner[0],
+                        ExtraField::Zip64ExtendedInformation(new_zip64),
+                    );
+                    self.extra_fields.inner[first] = moved_field;
+                }
                 return;
             }
-            if let Some(zip64_index) =
-                self.extra_fields
-                    .inner
-                    .iter()
-                    .enumerate()
-                    .skip(1)
-                    .find_map(|(index, field)| {
-                        matches!(field, ExtraField::Zip64ExtendedInformation(_)).then_some(index)
-                    })
-            {
-                let moved_field = replace(
-                    &mut self.extra_fields.inner[0],
-                    ExtraField::Zip64ExtendedInformation(new_zip64),
-                );
-                self.extra_fields.inner[zip64_index] = moved_field;
-                return;
-            }
-        }
-
-        if zip64.is_none()
-            && !self
-                .extra_fields
-                .inner
-                .iter()
-                .any(|field| matches!(field, ExtraField::Zip64ExtendedInformation(_)))
-        {
+        } else if zip64.is_none() && first_index.is_none() {
             return;
         }
 
-        let mut inner = take(&mut self.extra_fields.inner).into_vec();
-        inner.retain(|field| !matches!(field, ExtraField::Zip64ExtendedInformation(_)));
+        let removed = usize::from(first_index.is_some()) + usize::from(second_index.is_some());
+        let capacity =
+            self.extra_fields.inner.len().saturating_sub(removed) + usize::from(zip64.is_some());
+        let mut inner = Vec::with_capacity(capacity);
         if let Some(zip64) = zip64 {
-            inner.insert(0, zip64);
+            inner.push(zip64);
+        }
+        for field in take(&mut self.extra_fields.inner).into_vec() {
+            if !is_zip64(&field) {
+                inner.push(field);
+            }
         }
         self.extra_fields.inner = inner.into_boxed_slice();
     }
@@ -3149,7 +3201,23 @@ impl ZipFileData {
             .extra_fields
             .central_extra_fields()
             .map(|x| x.size(false))
-            .sum();
+            .sum::<usize>();
+        let extra_field_length = u16::try_from(extra_field_len)
+            .map_err(|_| invalid!("Extra field length in central directory exceeds 64KiB"))?;
+        let file_comment_length = u16::try_from(self.file_comment_raw().len())
+            .map_err(|_| invalid!("File comment length exceeds 64KiB"))?;
+        let header_size = size_of::<Magic>()
+            + size_of::<ZipCentralEntryBlock>()
+            + file_name_raw.len()
+            + extra_field_length as usize
+            + file_comment_length as usize;
+        // APPNOTE 4.4.10: central directory entry must not exceed 65535 bytes
+        if header_size > u16::MAX as usize {
+            return Err(invalid!(
+                "Central directory header size exceeds 64KiB: {}",
+                header_size
+            ));
+        }
         let compressed_size = if self.large_file || sizes_in_zip64 {
             ZIP64_BYTES_THR as u32
         } else {
@@ -3177,8 +3245,6 @@ impl ZipFileData {
         let version_to_extract = self.version_needed();
         let version_made_by = u16::from(self.version_made_by).max(version_to_extract);
         let compression_method = self.extern_compression();
-        let extra_field_length = u16::try_from(extra_field_len)
-            .map_err(|_| invalid!("Extra field length in central directory exceeds 64KiB"))?;
         let block = ZipCentralEntryBlock {
             version_made_by: ((self.system as u16) << 8) | version_made_by,
             version_to_extract,
@@ -3194,11 +3260,7 @@ impl ZipFileData {
                 .try_into()
                 .map_err(std::io::Error::other)?,
             extra_field_length,
-            file_comment_length: self
-                .file_comment
-                .len()
-                .try_into()
-                .map_err(std::io::Error::other)?,
+            file_comment_length,
             disk_number: 0,
             internal_file_attributes: 0,
             external_file_attributes: self.external_attributes,
@@ -3213,7 +3275,7 @@ impl ZipFileData {
             one_extra_field.write(writer, false)?;
         }
         // file comment
-        writer.write_all(self.file_comment.as_bytes())?;
+        writer.write_all(self.file_comment_raw())?;
         Ok(())
     }
 
@@ -3326,6 +3388,10 @@ impl ZipFileData {
         #[cfg(feature = "aes-crypto")]
         let mut bytes_written = 0;
         for one_extra_field in local_extra_fields {
+            if let ExtraField::ExtendedTimestamp(timestamp) = one_extra_field {
+                // The central flags must describe this new local header, including on deep copies.
+                timestamp.update_local_header_flags();
+            }
             one_extra_field.write(&mut *writer, true)?;
             #[cfg(feature = "aes-crypto")]
             {
@@ -3336,7 +3402,11 @@ impl ZipFileData {
                     ..
                 }) = one_extra_field
                 {
-                    *aes_extra_field_start = Some(header_end as usize + bytes_written);
+                    *aes_extra_field_start = Some(
+                        header_end
+                            .checked_add(bytes_written as u64)
+                            .ok_or(invalid!("AES extra field offset overflows u64"))?,
+                    );
                 }
                 bytes_written += one_extra_field.size(true);
             }
@@ -3490,6 +3560,129 @@ mod tests {
         }
         let file2 = archive.by_name("foo2.txt")?;
         assert_eq!(file2.comment(), "file2 comment");
+        Ok(())
+    }
+
+    fn writer_with_file_comment_len(comment_len: usize) -> ZipResult<ZipWriter<Cursor<Vec<u8>>>> {
+        let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
+        let options = FileOptions {
+            extended_options: ExtendedFileOptions {
+                file_comment: Some("c".repeat(comment_len).into()),
+                validate_extra_fields: false,
+                ..Default::default()
+            },
+            #[cfg(all(feature = "deflate-zopfli", not(feature = "deflate-flate2")))]
+            compression_method: Stored,
+            ..Default::default()
+        };
+        writer.start_file("a", options)?;
+        Ok(writer)
+    }
+
+    #[test]
+    fn central_directory_header_accepts_maximum_size() -> ZipResult<()> {
+        let fixed_header_size = core::mem::size_of::<crate::format::magic::Magic>()
+            + core::mem::size_of::<crate::format::blocks::ZipCentralEntryBlock>();
+        let comment_len = u16::MAX as usize - fixed_header_size - 1;
+        let mut writer = writer_with_file_comment_len(comment_len)?;
+        let result = {
+            let (file_name, file) = writer.files.last_mut().unwrap();
+            file.write_central_directory_header(&mut Vec::new(), file_name)
+        };
+        writer.abort_file()?;
+        result?;
+        Ok(())
+    }
+
+    #[test]
+    fn central_directory_header_rejects_size_over_u16() -> ZipResult<()> {
+        let fixed_header_size = core::mem::size_of::<crate::format::magic::Magic>()
+            + core::mem::size_of::<crate::format::blocks::ZipCentralEntryBlock>();
+        let comment_len = u16::MAX as usize - fixed_header_size;
+        let mut writer = writer_with_file_comment_len(comment_len)?;
+        let result = {
+            let (file_name, file) = writer.files.last_mut().unwrap();
+            file.write_central_directory_header(&mut Vec::new(), file_name)
+        };
+        writer.abort_file()?;
+        let error = result.unwrap_err();
+        assert!(matches!(
+            error,
+            crate::result::ZipError::InvalidArchive(message)
+                if message.starts_with("Central directory header size exceeds 64KiB:")
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn central_directory_header_rejects_large_file_name() -> ZipResult<()> {
+        let local_header_size = size_of::<crate::format::magic::Magic>()
+            + size_of::<crate::format::blocks::ZipLocalEntryBlock>();
+        let file_name = "n".repeat(u16::MAX as usize - local_header_size);
+        let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
+        writer.start_file(file_name, SimpleFileOptions::default())?;
+        let result = {
+            let (file_name, file) = writer.files.last_mut().unwrap();
+            file.write_central_directory_header(&mut Vec::new(), file_name)
+        };
+        writer.abort_file()?;
+        let error = result.unwrap_err();
+        assert!(matches!(
+            error,
+            crate::result::ZipError::InvalidArchive(message)
+                if message.starts_with("Central directory header size exceeds 64KiB:")
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn central_directory_header_size_uses_central_extra_fields() -> ZipResult<()> {
+        let mut extended_options = ExtendedFileOptions::default();
+        extended_options.add_extended_timestamp(Some(1), Some(2), Some(3))?;
+
+        // The local timestamp takes 17 bytes, but only 9 bytes in the central directory.
+        // Alignment is local-only; the comment is central-only.
+        let central_fixed_size = size_of::<crate::format::magic::Magic>()
+            + size_of::<crate::format::blocks::ZipCentralEntryBlock>();
+        let filename = "ab";
+        let central_timestamp_size = 9;
+        let comment_len =
+            u16::MAX as usize - central_fixed_size - filename.len() - central_timestamp_size;
+        let options = FileOptions {
+            extended_options,
+            #[cfg(all(feature = "deflate-zopfli", not(feature = "deflate-flate2")))]
+            compression_method: Stored,
+            ..Default::default()
+        }
+        .with_alignment(16)
+        .with_file_comment("c".repeat(comment_len));
+
+        let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
+        writer.start_file(filename, options)?;
+
+        let local_bytes = writer.get_ref().unwrap().get_ref();
+        let local_extra_size = u16::from_le_bytes([local_bytes[28], local_bytes[29]]) as usize;
+        let local_header_size = 30 + filename.len() + local_extra_size;
+        assert!(
+            local_extra_size > 17,
+            "local-only alignment field is present"
+        );
+        assert!(local_header_size <= u16::MAX as usize);
+        assert!(
+            central_fixed_size + filename.len() + local_extra_size + comment_len
+                > u16::MAX as usize,
+            "combining local extras with the central-only comment would exceed the limit"
+        );
+
+        let mut central_bytes = Vec::new();
+        let result = {
+            let (file_name, file) = writer.files.last_mut().unwrap();
+            file.write_central_directory_header(&mut central_bytes, file_name)
+        };
+        writer.abort_file()?;
+        result?;
+
+        assert_eq!(central_bytes.len(), u16::MAX as usize);
         Ok(())
     }
 
@@ -3792,6 +3985,31 @@ mod tests {
             assert_eq!(archive.len(), 1, "comment_len {comment_len}");
             assert_eq!(archive.comment().len(), comment_len);
         }
+        Ok(())
+    }
+
+    #[test]
+    fn finish_into_readable_reports_relocated_central_directory_start() -> ZipResult<()> {
+        let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
+        for name in ["a", "b"] {
+            writer.start_file(
+                name,
+                SimpleFileOptions {
+                    compression_method: Stored,
+                    ..Default::default()
+                },
+            )?;
+            writer.write_all(name.as_bytes())?;
+        }
+
+        let mut writer = ZipWriter::new_append(writer.finish()?)?;
+        writer.abort_file()?;
+        let archive = writer.finish_into_readable()?;
+        let central_start = archive.central_directory_start();
+        let bytes = archive.into_inner().into_inner();
+        let parsed = ZipArchive::new(Cursor::new(bytes))?;
+
+        assert_eq!(central_start, parsed.central_directory_start());
         Ok(())
     }
 
@@ -5896,6 +6114,130 @@ mod tests {
                 "rename: {rename}"
             );
         }
+        Ok(())
+    }
+
+    /// `写真` in Shift-JIS, as Japanese Windows tools store it: no language
+    /// encoding flag, so [`ZipFile::comment`] reads it as CP437.
+    const SHIFT_JIS_COMMENT: &[u8] = b"\x8e\xca\x90\x5e";
+
+    /// The mojibake [`ZipFile::comment`] returns for [`SHIFT_JIS_COMMENT`]: the Shift-JIS
+    /// bytes `8E CA 90 5E` reinterpreted as CP437 (`Ä`, `╩`, `É`, `^`), then converted to
+    /// UTF-8. A copy under a new name stores these UTF-8 bytes, under the language encoding flag.
+    const MOJIBAKE_COMMENT: &str = "Ä╩É^";
+
+    /// One stored entry named `a.txt` whose comment is `comment_raw` with the
+    /// language encoding flag clear, made by patching an ASCII placeholder.
+    fn archive_with_unflagged_comment(
+        comment_raw: &[u8],
+    ) -> ZipResult<ZipArchive<Cursor<Vec<u8>>>> {
+        let placeholder = "x".repeat(comment_raw.len());
+        let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
+        writer.start_file(
+            "a.txt",
+            FullFileOptions::default()
+                .compression_method(Stored)
+                .with_file_comment(&*placeholder),
+        )?;
+        writer.write_all(b"data")?;
+        let mut bytes = writer.finish()?.into_inner();
+        let start = bytes
+            .windows(comment_raw.len())
+            .position(|window| window == placeholder.as_bytes())
+            .expect("the comment sits in the central directory");
+        bytes[start..start + comment_raw.len()].copy_from_slice(comment_raw);
+        ZipArchive::new(Cursor::new(bytes))
+    }
+
+    fn comment_raw_and_language_encoding(bytes: Vec<u8>) -> ZipResult<(Vec<u8>, bool)> {
+        let mut archive = ZipArchive::new(Cursor::new(bytes))?;
+        let file = archive.by_index_raw(0)?;
+        let language_encoding = file
+            .flags()
+            .matching(crate::format::flags::ZipFlags::LanguageEncoding);
+        Ok((file.comment_raw().to_vec(), language_encoding))
+    }
+
+    #[test]
+    fn comment_raw_is_the_comment_as_stored() -> ZipResult<()> {
+        let mut archive = archive_with_unflagged_comment(SHIFT_JIS_COMMENT)?;
+        let file = archive.by_index_raw(0)?;
+        assert_eq!(file.comment(), MOJIBAKE_COMMENT);
+        assert_eq!(file.comment_raw(), SHIFT_JIS_COMMENT);
+        drop(file);
+
+        let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
+        writer.start_file(
+            "a.txt",
+            FullFileOptions::default()
+                .compression_method(Stored)
+                .with_file_comment("写真"),
+        )?;
+        let mut archive = ZipArchive::new(writer.finish()?)?;
+        assert_eq!(archive.by_index_raw(0)?.comment_raw(), "写真".as_bytes());
+        Ok(())
+    }
+
+    #[test]
+    fn raw_copy_file_keeps_a_legacy_code_page_comment_as_stored() -> ZipResult<()> {
+        let bytes = copied(
+            archive_with_unflagged_comment(SHIFT_JIS_COMMENT)?,
+            |writer, file| writer.raw_copy_file(file),
+        )?;
+        assert_eq!(
+            comment_raw_and_language_encoding(bytes)?,
+            (SHIFT_JIS_COMMENT.to_vec(), false)
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn raw_copy_file_touch_keeps_the_comment_as_stored() -> ZipResult<()> {
+        let bytes = copied(
+            archive_with_unflagged_comment(SHIFT_JIS_COMMENT)?,
+            |writer, file| writer.raw_copy_file_touch(file, DateTime::default(), None),
+        )?;
+        assert_eq!(
+            comment_raw_and_language_encoding(bytes)?,
+            (SHIFT_JIS_COMMENT.to_vec(), false)
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn raw_copy_file_rename_writes_the_comment_as_utf8() -> ZipResult<()> {
+        let bytes = copied(
+            archive_with_unflagged_comment(SHIFT_JIS_COMMENT)?,
+            |writer, file| writer.raw_copy_file_rename(file, "b.txt"),
+        )?;
+        assert_eq!(
+            comment_raw_and_language_encoding(bytes)?,
+            (MOJIBAKE_COMMENT.as_bytes().to_vec(), true)
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn new_append_keeps_a_legacy_code_page_comment_as_stored() -> ZipResult<()> {
+        let source = archive_with_unflagged_comment(SHIFT_JIS_COMMENT)?;
+        let mut writer = ZipWriter::new_append(source.into_inner())?;
+        writer.deep_copy_file("a.txt", "b.txt")?;
+        let mut archive = ZipArchive::new(writer.finish()?)?;
+        let file = archive.by_name("a.txt")?;
+        assert_eq!(file.comment_raw(), SHIFT_JIS_COMMENT);
+        assert!(
+            !file
+                .flags()
+                .matching(crate::format::flags::ZipFlags::LanguageEncoding)
+        );
+        drop(file);
+        // A copy under a new name writes its comment as UTF-8, like its name.
+        let file = archive.by_name("b.txt")?;
+        assert_eq!(file.comment_raw(), MOJIBAKE_COMMENT.as_bytes());
+        assert!(
+            file.flags()
+                .matching(crate::format::flags::ZipFlags::LanguageEncoding)
+        );
         Ok(())
     }
 

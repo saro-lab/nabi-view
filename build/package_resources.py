@@ -17,12 +17,11 @@ def copy_resources(root, destination, *, macos=False, windows=False):
     if macos:
         resources = [("assets/icons/nabi-icon.icns", "NabiView.icns")]
     else:
-        windows_icons = {
-            "nabi-icon.ico": "platforms/windows/nabi-icon.ico",
-            "png/nabi-icon-256.png": "platforms/windows/nabi-icon-256.png",
-        } if windows else {}
+        desktop_icons = {"png/nabi-icon-256.png": "platforms/windows/nabi-icon-256.png"}
+        if windows:
+            desktop_icons["nabi-icon.ico"] = "platforms/windows/nabi-icon.ico"
         resources = [
-            (windows_icons.get(name, f"assets/icons/{name}"), f"icons/{name}")
+            (desktop_icons.get(name, f"assets/icons/{name}"), f"icons/{name}")
             for name in ICONS
         ]
 

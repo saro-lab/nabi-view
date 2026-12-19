@@ -112,10 +112,10 @@ fn multilingual_layout_keeps_logical_text_and_shapes_clusters() {
                             let v = (v0 + (y as f32 + 0.5 - top) / (bottom - top) * (v1 - v0))
                                 .floor()
                                 .max(0.) as usize;
-                            if u >= atlas.size[0] || v >= atlas.size[1] {
+                            if u >= atlas.width() || v >= atlas.height() {
                                 continue;
                             }
-                            let alpha = f32::from(atlas.pixels[v * atlas.size[0] + u].a()) / 255.0;
+                            let alpha = f32::from(atlas[(u, v)].a()) / 255.0;
                             let old = image.get_pixel(px as u32, py as u32).0;
                             image.put_pixel(
                                 px as u32,

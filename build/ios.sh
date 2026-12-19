@@ -131,7 +131,11 @@ if [ "$xcode" != yes ]; then
     version=$(python3 -c 'import pathlib,re; print(re.search(r"^version = \"([^\"]+)\"", pathlib.Path("Cargo.toml").read_text(), re.M)[1])')
     /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $version" "$app/Info.plist"
     /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${NABI_BUILD_NUMBER:-1}" "$app/Info.plist"
-    xcrun actool "$project_dir/platforms/ios/Assets.xcassets" --compile "$app" \
+    set -- "$project_dir/platforms/ios/Assets.xcassets"
+    if xcrun --find ictool >/dev/null 2>&1; then
+        set -- "$@" "$project_dir/platforms/ios/AppIcon.icon"
+    fi
+    xcrun actool "$@" --compile "$app" \
         --platform "$sdk" --minimum-deployment-target "$IPHONEOS_DEPLOYMENT_TARGET" \
         --app-icon AppIcon --target-device iphone --target-device ipad \
         --output-partial-info-plist "$app/icon-info.plist"

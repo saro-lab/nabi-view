@@ -69,10 +69,10 @@ fn gif_reuses_texture_and_preserves_frames_across_fullscreen_resize() {
                 }
                 for (_, delta) in window.texture_updates.iter().filter(|(id, _)| *id == photo) {
                     let egui::ImageData::Color(image) = &delta.image;
-                    assert_eq!(image.size, [48, 32]);
+                    assert_eq!(image.resolution(), [48, 32]);
                     let index = expected
                         .iter()
-                        .position(|pixels| *pixels == image.pixels)
+                        .position(|pixels| *pixels == image.pixels())
                         .expect(
                             "Composited frame pixels and transparent columns must be preserved",
                         );
@@ -131,7 +131,7 @@ fn assert_viewer_animation_timing(path: std::path::PathBuf, delays: &[Duration],
                 .filter(|(id, delta)| *id == texture && delta.pos == Some([0, 0]))
             {
                 let egui::ImageData::Color(image) = &delta.image;
-                assert!(!image.pixels.is_empty());
+                assert!(!image.pixels().is_empty());
                 let first = *first.get_or_insert(before_draw);
                 if let Some(previous) = previous {
                     let delay = delays[(updates - 1) % delays.len()];
@@ -290,9 +290,9 @@ fn transparency_backdrop_is_canvas_only_without_changing_alpha() {
         .find(|(id, _)| *id == photo)
         .unwrap();
     let egui::ImageData::Color(pixels) = &delta.1.image;
-    assert_eq!(pixels.pixels[0].a(), 0);
-    assert_eq!(pixels.pixels[40].a(), 128);
-    assert_eq!(pixels.pixels[80].a(), 255);
+    assert_eq!(pixels.pixels()[0].a(), 0);
+    assert_eq!(pixels.pixels()[40].a(), 128);
+    assert_eq!(pixels.pixels()[80].a(), 255);
     for controls_visible in [false, true] {
         let (clip, photo_rect) = window.photo_rects();
         let photo_index = window

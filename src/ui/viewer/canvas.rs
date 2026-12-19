@@ -206,6 +206,13 @@ impl Viewer {
 
     fn metadata_overlays(&self, canvas: Rect) -> Vec<Rect> {
         let mut base = canvas.shrink(6.);
+        if let Some(top) = self
+            .folder_issue
+            .as_ref()
+            .and_then(|issue| issue.notice_top)
+        {
+            base.max.y = base.max.y.min(top - 6.).max(base.min.y);
+        }
         if !crate::app::is_mobile()
             && self.controls_visible
             && self.hide_controls
@@ -365,7 +372,8 @@ impl Viewer {
                                 clip: slot,
                                 backdrop: rect,
                             });
-                            let source_px_per_texel = p.original[0] as f32 / p.handle.size_vec2().x;
+                            let source_px_per_texel =
+                                p.original[0] as f32 / p.handle.resolution_vec2().x;
                             let needs_detail = factor * ppp * source_px_per_texel > 1.02
                                 && source_px_per_texel > 1.02;
                             if needs_detail && p.animation.is_none() {

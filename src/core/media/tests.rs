@@ -175,7 +175,7 @@ fn provider_thumbnail_avoids_original_copy_and_never_satisfies_display_cache() {
         request_provider_thumbnail(&media, path)
             .unwrap()
             .image
-            .pixels[0],
+            .pixels()[0],
         egui::Color32::RED
     );
     assert_eq!(copies.load(Ordering::Relaxed), 0);
@@ -204,7 +204,7 @@ fn provider_thumbnail_avoids_original_copy_and_never_satisfies_display_cache() {
         request_provider_thumbnail(&media, path)
             .unwrap()
             .image
-            .pixels[0],
+            .pixels()[0],
         egui::Color32::RED
     );
     assert_eq!(thumbs.load(Ordering::Relaxed), 1);
@@ -212,7 +212,7 @@ fn provider_thumbnail_avoids_original_copy_and_never_satisfies_display_cache() {
     media.request_image_in_slot(0, path.to_owned(), 192);
     match next_event(&media) {
         MediaEvent::Image { result, .. } => {
-            assert_eq!(result.unwrap().image.pixels[0], egui::Color32::BLUE)
+            assert_eq!(result.unwrap().image.pixels()[0], egui::Color32::BLUE)
         }
         _ => panic!("expected display image"),
     }
@@ -274,7 +274,7 @@ fn unknown_provider_stamp_blocks_thumbnail_copy_but_allows_current_original() {
     assert!(request_provider_thumbnail(&media, path).is_err());
     assert_eq!(copies.load(Ordering::Relaxed), 0);
     assert_eq!(
-        request_provider_frame(&media, path).unwrap().image.pixels[0],
+        request_provider_frame(&media, path).unwrap().image.pixels()[0],
         egui::Color32::BLUE
     );
     assert_eq!(copies.load(Ordering::Relaxed), 1);
@@ -330,7 +330,7 @@ fn provider_display_cache_survives_new_batch_without_copying_original() {
     );
     assert_ne!(first_directory, second.directory());
     let frame = request_provider_frame(&media, second.first().unwrap()).unwrap();
-    assert_eq!(frame.image.pixels, original.image.pixels);
+    assert_eq!(frame.image.pixels(), original.image.pixels());
     assert_eq!(frame.original_size, original.original_size);
     assert_eq!(copies.load(Ordering::Relaxed), 0);
     assert_eq!(fs::metadata(second.first().unwrap()).unwrap().len(), 0);
@@ -481,7 +481,7 @@ fn visible_decode_reads_the_disk_cache_while_its_lock_is_held() {
             assert_eq!(id, expected);
             let frame = result.unwrap();
             assert_eq!(frame.original_size, [2, 1]);
-            assert_eq!(frame.image.pixels, vec![egui::Color32::WHITE; 2]);
+            assert_eq!(frame.image.pixels(), vec![egui::Color32::WHITE; 2]);
         }
         _ => panic!("the visible image must finish while the cache lock is held"),
     }
@@ -763,7 +763,7 @@ fn resized_window_reuses_a_larger_display_tier_without_decoding() {
                 id: got, result, ..
             } => {
                 assert_eq!(got, id);
-                assert_eq!(result.unwrap().image.pixels[0], egui::Color32::WHITE);
+                assert_eq!(result.unwrap().image.pixels()[0], egui::Color32::WHITE);
             }
             _ => panic!("expected the visible image"),
         }
@@ -803,7 +803,7 @@ fn strip_thumbnail_lands_in_the_library_store_and_is_decoded_once() {
                 id: got, result, ..
             } => {
                 assert_eq!(got, id);
-                result.unwrap().image.size
+                result.unwrap().image.resolution()
             }
             _ => panic!("expected a thumbnail"),
         }
@@ -811,7 +811,7 @@ fn strip_thumbnail_lands_in_the_library_store_and_is_decoded_once() {
     assert_eq!(thumbnail(&media), [256, 128]);
     let key = crate::core::library::thumbnail_key(&source).unwrap();
     let listed = crate::core::library::load_thumbnail(&cache.thumbnail_dir(), &key).unwrap();
-    assert_eq!(listed.size, [256, 128]);
+    assert_eq!(listed.resolution(), [256, 128]);
     assert!(
         !root.path().join("cache").join("display").exists(),
         "no second copy in the display cache"
@@ -889,6 +889,130 @@ fn next_update(media: &Media, expected_id: u64) -> FolderUpdate {
         }
         _ => panic!("expected a folder update"),
     }
+}
+
+#[test]
+fn folder_access_denial_uses_io_error_kind() {
+    let denied = io::Error::new(io::ErrorKind::PermissionDenied, "권한 없음");
+    assert_eq!(
+        FolderError::from_io("open", denied),
+        FolderError::AccessDenied
+    );
+    assert_eq!(
+        FolderError::from_io("read", io::Error::other("Permission denied")),
+        FolderError::Other("read Permission denied".into())
+    );
+}
+
+#[test]
+fn folder_access_denial_stops_polling_until_a_new_request() {
+    let media = Media(Arc::new(Shared::default()));
+    let shared = Arc::clone(&media.0);
+    let (started, scans) = std::sync::mpsc::channel();
+    thread::spawn(move || {
+        let mut denied = true;
+        folder_worker(shared, egui::Context::default(), move |_, _| {
+            let _ = started.send(());
+            if std::mem::take(&mut denied) {
+                Err(FolderError::AccessDenied)
+            } else {
+                Ok(FolderSnapshot::default())
+            }
+        })
+    });
+    let folder = PathBuf::from("photos");
+    let denied = media.request_folder(folder.clone());
+    assert!(matches!(
+        next_event(&media),
+        MediaEvent::Folder { id, result: Err(FolderError::AccessDenied), .. } if id == denied
+    ));
+    scans.try_recv().unwrap();
+    assert_eq!(
+        scans.recv_timeout(FOLDER_POLL_INTERVAL * 3),
+        Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+    );
+    let retried = media.request_folder(folder);
+    assert!(matches!(
+        next_event(&media),
+        MediaEvent::Folder { id, result: Ok(_), .. } if id == retried
+    ));
+}
+
+#[test]
+fn first_successful_scan_after_temporary_failure_keeps_the_open_image() {
+    let folder = tempfile::tempdir().unwrap();
+    let image = folder.path().join("8.png");
+    fs::write(&image, b"unchanged").unwrap();
+    let media = Media(Arc::new(Shared::default()));
+    let shared = Arc::clone(&media.0);
+    thread::spawn(move || {
+        let mut first = true;
+        folder_worker(shared, egui::Context::default(), move |dir, live| {
+            if std::mem::take(&mut first) {
+                Err(FolderError::Other("temporary".into()))
+            } else {
+                scan_snapshot(dir, live)
+            }
+        });
+    });
+    let generation = media.request_folder(folder.path().to_owned());
+    assert!(matches!(
+        next_event(&media),
+        MediaEvent::Folder { id, result: Err(FolderError::Other(_)), .. } if id == generation
+    ));
+    let update = next_update(&media, generation);
+    assert_eq!(update.files, [image]);
+    assert!(update.changed.is_empty());
+}
+
+#[test]
+fn folder_watch_delivers_unread_update_then_error_then_unchanged_recovery() {
+    let media = Media(Arc::new(Shared::default()));
+    let shared = Arc::clone(&media.0);
+    let (started, scans) = std::sync::mpsc::channel();
+    thread::spawn(move || {
+        let mut step = 0;
+        folder_worker(shared, egui::Context::default(), move |dir, _| {
+            step += 1;
+            match step {
+                1 => Ok(FolderSnapshot::default()),
+                2 | 4 => {
+                    if step == 4 {
+                        let _ = started.send(step);
+                    }
+                    Ok(FolderSnapshot {
+                        files: vec![dir.join("8.png")],
+                        ..Default::default()
+                    })
+                }
+                3 => {
+                    let _ = started.send(step);
+                    Err(FolderError::Other("temporary".into()))
+                }
+                _ => Err(FolderError::AccessDenied),
+            }
+        })
+    });
+    let folder = PathBuf::from("photos");
+    let generation = media.request_folder(folder.clone());
+    assert!(matches!(
+        next_event(&media),
+        MediaEvent::Folder { id, result: Ok(_), .. } if id == generation
+    ));
+    let timeout = Duration::from_secs(5);
+    assert_eq!(scans.recv_timeout(timeout).unwrap(), 3);
+    let update = next_update(&media, generation);
+    assert_eq!(update.files, [folder.join("8.png")]);
+    assert_eq!(scans.recv_timeout(timeout).unwrap(), 4);
+    assert!(matches!(
+        next_event(&media),
+        MediaEvent::FolderChanged { id, result: Err(FolderError::Other(_)), .. } if id == generation
+    ));
+    assert_eq!(next_update(&media, generation).files, update.files);
+    assert!(matches!(
+        next_event(&media),
+        MediaEvent::FolderChanged { id, result: Err(FolderError::AccessDenied), .. } if id == generation
+    ));
 }
 
 #[test]
@@ -1027,7 +1151,7 @@ fn rotated_jpeg_reports_upright_dimensions_after_scaling() {
     fs::write(&path, &oriented).unwrap();
     let frame = decode(&path, 8, &|| true).unwrap();
     assert_eq!(frame.original_size, [10, 20]);
-    assert_eq!(frame.image.size, [4, 8]);
+    assert_eq!(frame.image.resolution(), [4, 8]);
 }
 
 #[test]
@@ -1088,7 +1212,7 @@ fn reduced_jpeg_decoding_matches_full_decoding_within_tolerance() {
     for side in [192, 256, 600] {
         let frame = jpeg::decode_scaled(&path, side, &|| true).unwrap().unwrap();
         let [out_w, out_h] = output_size(1600, 1200, side);
-        assert_eq!(frame.image.size, [out_w as usize, out_h as usize]);
+        assert_eq!(frame.image.resolution(), [out_w as usize, out_h as usize]);
         assert_eq!(frame.original_size, [1600, 1200]);
         let reference = image::open(&path)
             .unwrap()
@@ -1096,7 +1220,7 @@ fn reduced_jpeg_decoding_matches_full_decoding_within_tolerance() {
             .into_rgb8();
         let total: u64 = frame
             .image
-            .pixels
+            .pixels()
             .iter()
             .zip(reference.pixels())
             .map(|(a, b)| {
@@ -1107,8 +1231,8 @@ fn reduced_jpeg_decoding_matches_full_decoding_within_tolerance() {
         let mean = total as f64 / (f64::from(out_w * out_h) * 3.);
         assert!(mean < 3.0, "side {side}: mean channel error {mean}");
         assert_eq!(
-            decode(&path, side, &|| true).unwrap().image.size,
-            frame.image.size
+            decode(&path, side, &|| true).unwrap().image.resolution(),
+            frame.image.resolution()
         );
     }
 }
@@ -1120,7 +1244,10 @@ fn full_size_jpeg_requests_stay_on_the_general_decoder() {
     write_jpeg(&path, &textured(300, 200));
     assert!(jpeg::decode_scaled(&path, 300, &|| true).unwrap().is_none());
     assert!(jpeg::decode_scaled(&path, 200, &|| true).unwrap().is_none());
-    assert_eq!(decode(&path, 300, &|| true).unwrap().image.size, [300, 200]);
+    assert_eq!(
+        decode(&path, 300, &|| true).unwrap().image.resolution(),
+        [300, 200]
+    );
     let disguised = dir.path().join("disguised.jpg");
     DynamicImage::new_rgb8(40, 20)
         .save_with_format(&disguised, image::ImageFormat::Png)
@@ -1130,7 +1257,10 @@ fn full_size_jpeg_requests_stay_on_the_general_decoder() {
             .unwrap()
             .is_none()
     );
-    assert_eq!(decode(&disguised, 8, &|| true).unwrap().image.size, [8, 4]);
+    assert_eq!(
+        decode(&disguised, 8, &|| true).unwrap().image.resolution(),
+        [8, 4]
+    );
 }
 
 #[test]
@@ -1148,7 +1278,7 @@ fn reduced_jpeg_decoding_applies_exif_orientation() {
     fs::write(&path, &oriented).unwrap();
     let frame = jpeg::decode_scaled(&path, 40, &|| true).unwrap().unwrap();
     assert_eq!(frame.original_size, [100, 200]);
-    assert_eq!(frame.image.size, [20, 40]);
+    assert_eq!(frame.image.resolution(), [20, 40]);
 }
 
 #[test]
@@ -1165,9 +1295,9 @@ fn jpeg_above_the_full_decode_pixel_limit_opens_reduced() {
     );
     let thumbnail = decode(&path, 256, &|| true).unwrap();
     assert_eq!(thumbnail.original_size, [w, h]);
-    assert_eq!(thumbnail.image.size, [256, 62]);
+    assert_eq!(thumbnail.image.resolution(), [256, 62]);
     let screen = decode(&path, 4096, &|| true).unwrap();
-    assert_eq!(screen.image.size, [4096, 1000]);
+    assert_eq!(screen.image.resolution(), [4096, 1000]);
 }
 
 #[test]
@@ -1206,11 +1336,11 @@ fn native_scaled_decoding_applies_orientation_and_matches_rust_pixels() {
     assert_eq!(scaled.original, [200, 400]);
     assert_eq!(scaled.image.dimensions(), (50, 100));
     let rust = jpeg::decode_scaled(&path, 100, &|| true).unwrap().unwrap();
-    assert_eq!(rust.image.size, [50, 100]);
+    assert_eq!(rust.image.resolution(), [50, 100]);
     let error: f64 = scaled
         .image
         .pixels()
-        .zip(&rust.image.pixels)
+        .zip(rust.image.pixels())
         .map(|(wic, rust)| {
             let rust = rust.to_srgba_unmultiplied();
             (0..3)

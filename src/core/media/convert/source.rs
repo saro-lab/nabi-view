@@ -22,7 +22,7 @@ fn sdr(image: DynamicImage) -> DynamicImage {
     }
 }
 fn from_display(image: &eframe::egui::ColorImage) -> image::RgbaImage {
-    image::RgbaImage::from_fn(image.size[0] as u32, image.size[1] as u32, |x, y| {
+    image::RgbaImage::from_fn(image.width() as u32, image.height() as u32, |x, y| {
         image::Rgba(image[(x as usize, y as usize)].to_srgba_unmultiplied())
     })
 }
@@ -91,7 +91,7 @@ pub(super) fn visit(path: &Path, live: &dyn Fn() -> bool, emit: &mut Emit<'_>) -
         if let Some((img, size)) =
             crate::platform::android_media::decode_scaled(path, MAX_EDGE, MAX_PIXELS)
         {
-            if img.size != size.map(|v| v as usize) {
+            if img.resolution() != size.map(|v| v as usize) {
                 return Err("Original exceeds pixel limit".into());
             }
             return still(DynamicImage::ImageRgba8(from_display(&img)), emit);
@@ -118,9 +118,6 @@ pub(super) fn visit(path: &Path, live: &dyn Fn() -> bool, emit: &mut Emit<'_>) -
         if data.len() as u64 > MAX_FILE_BYTES {
             return Err("SVG exceeds file size limit".into());
         }
-        let mut opts = resvg::usvg::Options::default();
-        opts.image_href_resolver.resolve_string = Box::new(|_, _| None);
-        opts.fontdb_mut().load_system_fonts();
         let xml = resvg::usvg::roxmltree::Document::parse(std::str::from_utf8(&data)?)?;
         if xml.descendants().any(|node| {
             node.is_element()
@@ -132,7 +129,12 @@ pub(super) fn visit(path: &Path, live: &dyn Fn() -> bool, emit: &mut Emit<'_>) -
         }) {
             return Err("Animated SVG rendering is unavailable".into());
         }
-        let tree = resvg::usvg::Tree::from_xmltree(&xml, &opts)?;
+        let fonts = resvg::usvg::FontdbResolver::system();
+        let tree = resvg::usvg::Tree::from_xmltree(
+            &xml,
+            &Default::default(),
+            &media::svg_resolvers(&fonts),
+        )?;
         let size = tree.size().to_int_size();
         let (w, h) = (size.width(), size.height());
         if w.max(h) > MAX_EDGE || u64::from(w) * u64::from(h) > MAX_PIXELS {

@@ -76,7 +76,6 @@ sh build/package-macos.sh --target "$target" "$@"
 source_dir=$(sh build/package-macos.sh --target "$target" --print-output-dir)
 app="$staging/NABI View.app"
 ditto "$source_dir/NABI View.app" "$app"
-python3 build/macos/store-icon.py assets/icons/png/nabi-icon-1024.png "$app/Contents/Resources/NabiView.icns"
 (umask 077; cp platforms/macos/store.entitlements "$staging/entitlements.plist")
 python3 - "$app/Contents/Info.plist" <<'PY'
 import os, pathlib, plistlib, re, sys

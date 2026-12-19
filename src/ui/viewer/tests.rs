@@ -1100,6 +1100,138 @@ fn bare_viewer() -> (Viewer, egui::Context) {
 }
 
 #[test]
+fn granting_current_folder_keeps_window_photo_texture_and_position() {
+    let folder = tempfile::Builder::new().prefix("미주").tempdir().unwrap();
+    let other = tempfile::tempdir().unwrap();
+    let dir = folder.path();
+    for name in ["1.png", "4.png", "6.png", "8.png", "10.png"] {
+        image::RgbaImage::new(351, 269)
+            .save(dir.join(name))
+            .unwrap();
+    }
+    let image = dir.join("8.png");
+    let (mut app, ctx) = bare_viewer();
+    app.library.open = false;
+    app.launched_folders = Some(vec![]);
+    app.folder = Some(dir.to_owned());
+    app.files = vec![image.clone()];
+    app.checked.insert(image.clone());
+    app.queue_images();
+    let wait = |app: &mut Viewer| {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while app.listing.is_some() || !app.pictures.contains_key(&image) {
+            assert!(std::time::Instant::now() < deadline, "{:?}", app.failures);
+            app.collect(&ctx);
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+    };
+    wait(&mut app);
+    let texture = app.pictures[&image].handle.id();
+    app.listing = Some(1);
+    app.move_page(&ctx, true);
+    app.listing = None;
+    app.folder_result(&ctx, 1, Err(media::FolderError::AccessDenied));
+    assert!(app.last_error.is_empty() && app.toast.is_none());
+    app.zoom = 2.5;
+    app.zoom_override = Some(3.);
+    let pan = egui::vec2(25., -30.);
+    app.pan = pan;
+    for command in ["next", "prev", "first", "last", "page-next", "page-prev"] {
+        app.run(command, &ctx);
+        assert_eq!(app.zoom, 2.5);
+        assert_eq!(app.pan, pan);
+    }
+    assert!(app.open_from_user(other.path().to_owned()));
+    assert_eq!(
+        app.launched_folders.as_mut().unwrap().pop().as_deref(),
+        Some(other.path())
+    );
+    assert!(app.folder_issue.is_some());
+    app.folder_issue.as_mut().unwrap().dismissed = true;
+    app.library.open = true;
+    assert!(app.open_from_user(dir.to_owned()));
+    assert!(!app.library.open && app.listing.is_some());
+    assert_eq!(app.files, std::slice::from_ref(&image));
+    wait(&mut app);
+    assert!(app.launched_folders.as_ref().unwrap().is_empty());
+    assert_eq!(app.files.len(), 5);
+    assert_eq!(app.focus_index, 3);
+    assert_eq!(app.files[app.focus_index], image);
+    assert_eq!(app.pictures[&image].handle.id(), texture);
+    assert_eq!(app.checked, HashSet::from([image.clone()]));
+    assert_eq!((app.zoom, app.zoom_override, app.pan), (2.5, Some(3.), pan));
+    assert!(app.folder_issue.is_none() && app.folder_watch.is_some());
+    app.move_page(&ctx, true);
+    assert_eq!(app.files[app.focus_index], dir.join("10.png"));
+    app.move_page(&ctx, false);
+    assert_eq!(app.files[app.focus_index], image);
+}
+
+#[test]
+fn folder_recovery_replays_only_queued_steps_and_preserves_unrelated_errors() {
+    let (mut app, ctx) = bare_viewer();
+    app.files = vec!["8.png".into()];
+    app.listing = Some(17);
+    app.move_page(&ctx, true);
+    app.listing = None;
+    app.folder_result(&ctx, 17, Err(media::FolderError::Other("temporary".into())));
+    app.last_error = "Independent file error".into();
+    let snapshot = || media::FolderUpdate {
+        files: vec!["7.png".into(), "8.png".into(), "9.png".into()],
+        changed: Vec::new(),
+    };
+    for _ in 0..2 {
+        app.folder_result(&ctx, 17, Ok(snapshot()));
+        assert!(app.folder_issue.is_none());
+        assert!(app.pending_steps.is_empty());
+        assert_eq!(app.focus_index, 2);
+        assert_eq!(app.last_error, "Independent file error");
+    }
+    app.folder_result(&ctx, 17, Err(media::FolderError::AccessDenied));
+    app.reset_view();
+    assert!(app.folder_issue.is_none());
+}
+
+#[test]
+fn folder_denial_has_one_localized_action_without_an_error_toast() {
+    let (mut app, ctx) = bare_viewer();
+    crate::i18n::set_language(Language::Korean);
+    app.library.open = false;
+    app.files = vec!["8.png".into()];
+    app.folder_result(&ctx, 1, Err(media::FolderError::AccessDenied));
+    let screen = Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(480., 420.));
+    let draw = |app: &mut Viewer| {
+        let output = ctx.run_pass(
+            egui::RawInput {
+                screen_rect: Some(screen),
+                ..Default::default()
+            },
+            |ctx| app.folder_notice(ctx),
+        );
+        output
+            .shapes
+            .into_iter()
+            .filter_map(|shape| match shape.shape {
+                egui::Shape::Text(text) => Some(text.galley.job.text.clone()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    draw(&mut app);
+    let labels = draw(&mut app);
+    let top = app.folder_issue.as_ref().unwrap().notice_top.unwrap();
+    assert!(app.chrome_layout(screen).canvas.bottom() - top < 80.);
+    for key in ["photo-access-limited", "open-folder"] {
+        assert_eq!(labels.iter().filter(|s| s.as_str() == tr(key)).count(), 1);
+    }
+    assert!(app.toast.is_none() && app.last_error.is_empty());
+    app.folder_issue.as_mut().unwrap().dismissed = true;
+    assert!(draw(&mut app).is_empty());
+    app.move_page(&ctx, true);
+    assert!(!app.folder_issue.as_ref().unwrap().dismissed);
+}
+
+#[test]
 fn unfocused_idle_frames_do_not_synthesize_pointer_input() {
     let (mut app, _) = bare_viewer();
     let ctx = egui::Context::default();

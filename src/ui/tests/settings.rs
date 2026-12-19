@@ -413,10 +413,10 @@ fn large_gif_plays_in_settings_and_after_navigation() {
                 .filter(|(id, _)| *id == texture)
             {
                 let egui::ImageData::Color(image) = &delta.image;
-                assert_eq!(image.size, [256, 256]);
-                if image.pixels != previous {
+                assert_eq!(image.resolution(), [256, 256]);
+                if image.pixels() != previous {
                     changes += 1;
-                    previous.clone_from(&image.pixels);
+                    image.pixels().clone_into(&mut previous);
                 }
             }
             assert!(
@@ -445,7 +445,7 @@ fn animated_avif_updates_displayed_pixels_and_settings_background() {
             let frame = result.expect("AVIF thumbnail failed to decode");
             assert!(frame.animation.is_none());
             assert_eq!(frame.original_size, [498, 286]);
-            let [width, height] = frame.image.size;
+            let [width, height] = frame.image.resolution();
             assert!(width > 0 && height > 0 && width <= 128 && height <= 128);
             assert!(width.max(height).abs_diff(128) <= 1);
             assert!((width * 286).abs_diff(height * 498) <= 498 + 286);
@@ -465,8 +465,8 @@ fn animated_avif_updates_displayed_pixels_and_settings_background() {
             let texture = window.photo_texture();
             if let Some((_, delta)) = window.texture_updates.iter().find(|(id, _)| *id == texture) {
                 let egui::ImageData::Color(image) = &delta.image;
-                assert_eq!(image.size, [498, 286]);
-                break (texture, image.pixels.clone());
+                assert_eq!(image.resolution(), [498, 286]);
+                break (texture, image.pixels().to_vec());
             }
         }
         assert!(
@@ -501,8 +501,8 @@ fn animated_avif_updates_displayed_pixels_and_settings_background() {
             );
             if let Some((_, delta)) = window.texture_updates.iter().find(|(id, _)| *id == texture) {
                 let egui::ImageData::Color(image) = &delta.image;
-                if image.pixels != previous_pixels {
-                    previous_pixels = image.pixels.clone();
+                if image.pixels() != previous_pixels {
+                    image.pixels().clone_into(&mut previous_pixels);
                     break;
                 }
             }

@@ -274,7 +274,7 @@ else
         install -m 755 "$build_dir/$target/release/nabi-view" "$app/Contents/MacOS/nabi-view"
     fi
     "$python" build/locales.py --macos-resources "$app/Contents/Resources"
-    "$python" build/package_resources.py --macos "$app/Contents/Resources"
+    "$python" build/macos/store-icon.py "$app"
     install -m 644 target/notices/THIRD_PARTY_NOTICES.txt "$app/Contents/Resources/THIRD_PARTY_NOTICES.txt"
     install -m 644 LICENSE THIRD_PARTY.md "$app/Contents/Resources/"
     "$python" build/package-previews.py macos --target "$target" --app "$app" --no-build
@@ -289,8 +289,9 @@ if [ "$dmg" = true ]; then
     ditto "$app" "$staging/dmg/NABI View.app"
     ln -s /Applications "$staging/dmg/Applications"
     xcrun clang -fobjc-arc -framework Cocoa build/macos/dmg-artwork.m -o "$staging/dmg-artwork"
+    icon_file=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIconFile' "$app/Contents/Info.plist")
     "$staging/dmg-artwork" "$staging/dmg/.background/background.tiff" \
-        "$staging/dmg-preview.png" assets/icons/png/nabi-icon-1024.png
+        "$staging/dmg-preview.png" "$app/Contents/Resources/${icon_file%.icns}.icns"
     run_dmg_step '1/6 설치 화면 구성 파일 생성' \
         "$python" build/macos/dmg-layout.py "$staging/dmg"
     run_dmg_step '2/6 디스크 연결 없이 이미지 생성' \

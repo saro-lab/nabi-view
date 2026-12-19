@@ -109,6 +109,70 @@ impl Viewer {
         }
     }
 
+    pub(super) fn folder_notice(&mut self, ctx: &egui::Context) {
+        if self.folder_issue.is_none() {
+            return;
+        }
+        let bounds = self.chrome_layout(ctx.viewport_rect()).canvas;
+        let hidden = self.listing.is_some() || self.settings_open || self.overlay_open();
+        let Some(issue) = &mut self.folder_issue else {
+            return;
+        };
+        issue.notice_top = None;
+        if issue.dismissed || hidden {
+            return;
+        }
+        let limited = issue.error == media::FolderError::AccessDenied && self.files.len() == 1;
+        let message = if limited {
+            tr("photo-access-limited")
+        } else {
+            tr("this-folder-is-unavailable-use-open-folder-to-locate-it")
+        };
+        let mut open = false;
+        let mut dismiss = false;
+        let response = egui::Area::new(egui::Id::unique("folder-access"))
+            .order(egui::Order::Foreground)
+            .movable(false)
+            .pivot(egui::Align2::CENTER_BOTTOM)
+            .fixed_pos(bounds.center_bottom() - egui::vec2(0., 8.))
+            .constrain_to(bounds)
+            .show(ctx, |ui| {
+                egui::Frame::popup(ui.style())
+                    .fill(BAR)
+                    .inner_margin(8.)
+                    .show(ui, |ui| {
+                        ui.set_max_width((bounds.width() - 36.).clamp(0., 520.));
+                        let size = egui::vec2(ui.available_width(), ui.spacing().interact_size.y);
+                        ui.allocate_ui_with_layout(
+                            size,
+                            crate::ui::direction::flow().with_main_wrap(true),
+                            |ui| {
+                                let label = ui.label(RichText::new(message).color(INK));
+                                match &issue.error {
+                                    media::FolderError::AccessDenied if limited => {
+                                        label.on_hover_text(tr("single-image-access"));
+                                    }
+                                    media::FolderError::Other(error) => {
+                                        label.on_hover_text(error);
+                                    }
+                                    _ => {}
+                                }
+                                open = ui
+                                    .button(RichText::new(tr("open-folder")).color(ACCENT))
+                                    .clicked();
+                                dismiss =
+                                    ui.button("×").on_hover_text(tr("access-close")).clicked();
+                            },
+                        );
+                    });
+            });
+        issue.dismissed = dismiss;
+        issue.notice_top = Some(response.response.rect.top());
+        if open {
+            self.run("folder", ctx);
+        }
+    }
+
     pub(super) fn notice_overlay(&mut self, ctx: &egui::Context) {
         if self.last_error.is_empty() {
             return;

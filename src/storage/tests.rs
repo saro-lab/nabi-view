@@ -1387,6 +1387,25 @@ fn reorder_bound_clear_and_persist_folder_history() {
 }
 
 #[test]
+fn workflow_folder_replaces_binary_destination_and_clears_it_across_restarts() {
+    let root = tempfile::tempdir_in(crate::test_support::root()).unwrap();
+    let store = isolated(root.path());
+    assert_eq!(store.workflow_folder().unwrap(), None);
+
+    for path in [r"D:\앨범", r"D:\앨범②"] {
+        let destination: Vec<_> = path.encode_utf16().flat_map(u16::to_le_bytes).collect();
+        store.remember_workflow_folder(&destination).unwrap();
+        assert_eq!(
+            isolated(root.path()).workflow_folder().unwrap(),
+            Some(destination)
+        );
+    }
+
+    store.clear_data().unwrap();
+    assert_eq!(isolated(root.path()).workflow_folder().unwrap(), None);
+}
+
+#[test]
 fn clear_data_removes_device_state_but_keeps_preferences() {
     let root = tempfile::tempdir().unwrap();
     let store = isolated(root.path());

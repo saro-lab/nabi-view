@@ -239,7 +239,7 @@ impl Viewer {
                 ui.set_max_size(screen.size());
                 let rect = ui.max_rect();
                 let controls = ctx.content_rect().intersect(rect);
-                let size = transform.size(texture.size_vec2());
+                let size = transform.size(texture.resolution_vec2());
                 let scale = (rect.width() / size.x).min(rect.height() / size.y);
                 let image = Rect::from_center_size(rect.center(), size * scale);
                 transform.paint(ui.painter(), texture.id(), image);
