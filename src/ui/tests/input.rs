@@ -57,10 +57,12 @@ fn cursor_uses_the_configured_tenth_second_delay() {
 #[test]
 fn immersive_controls_overlay_the_image_and_hide_after_pointer_leaves() {
     let mut window = TestWindow::sample();
-    window.wait_for("");
-    let (text, image) = window.draw(None);
+    window.wait_for("01 Alpine Light.png");
+    assert!(window.titlebar_visible());
+    window.draw(Some(Key::H));
+    let (_, image) = window.draw(None);
     assert!(image);
-    assert!(text.is_empty(), "Startup must show only the image: {text}");
+    assert!(!window.titlebar_visible());
     let before = window.photo_rects();
     assert_eq!(
         before.0,
@@ -90,18 +92,9 @@ fn immersive_controls_overlay_the_image_and_hide_after_pointer_leaves() {
         assert!(window.titlebar_visible());
     }
     window.pointer(800., 400.);
-    let deadline = Instant::now() + Duration::from_secs(3);
-    loop {
-        let (text, _) = window.draw(None);
-        if text.is_empty() {
-            break;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "Controls remained visible away from the toolbar: {text}"
-        );
-        std::thread::sleep(Duration::from_millis(10));
-    }
+    window.time += 0.06;
+    window.draw(None);
+    assert!(!window.titlebar_visible());
     assert_eq!(
         window.photo_rects(),
         before,
@@ -115,7 +108,10 @@ fn immersive_controls_overlay_the_image_and_hide_after_pointer_leaves() {
     let (canvas, photo) = window.photo_rects();
     assert_eq!(
         canvas,
-        egui::Rect::from_min_max(egui::pos2(0., 47.), egui::pos2(1080., 637.)),
+        egui::Rect::from_min_max(
+            egui::pos2(0., crate::ui::viewer::top_bar_height(&window.ctx)),
+            egui::pos2(1080., 637.),
+        ),
         "Tab must reserve the top bar, thumbnails, and status bar"
     );
     assert!(canvas.contains_rect(photo));
@@ -159,12 +155,13 @@ fn immersive_controls_overlay_the_image_and_hide_after_pointer_leaves() {
 #[test]
 fn pinned_canvas_drives_zoom_and_preserves_manual_scale() {
     let mut window = TestWindow::sample();
-    window.reveal_controls();
     window.wait_for("01 Alpine Light.png");
-    let full_canvas = window.photo_rects().0;
-    window.click(window.titlebar_icon("pin").rect.center());
+    let full_canvas = window.ctx.viewport_rect();
     let (inner_canvas, fitted) = window.photo_rects();
-    assert_eq!(inner_canvas.top(), 47.);
+    assert_eq!(
+        inner_canvas.top(),
+        crate::ui::viewer::top_bar_height(&window.ctx)
+    );
     assert_eq!(inner_canvas.bottom(), window.screen_size.y - 123.);
     assert!(inner_canvas.contains_rect(fitted));
 
@@ -180,6 +177,13 @@ fn pinned_canvas_drives_zoom_and_preserves_manual_scale() {
         })
         .expect("Missing displayed zoom percentage");
     assert!((shown_percent - expected_percent).abs() < 0.01);
+
+    window.draw(Some(Key::Tab));
+    window.wait_for("314159");
+    window.draw(Some(Key::Tab));
+    window.draw(None);
+    assert!(window.titlebar_visible());
+    assert_eq!(window.photo_rects(), (inner_canvas, fitted));
 
     window.draw(Some(Key::Equals));
     window.draw(None);
@@ -382,7 +386,6 @@ fn returning_to_window_cancels_an_interrupted_image_drag() {
 fn leaving_and_reentering_in_one_frame_does_not_keep_the_old_click_target() {
     let mut window = TestWindow::sample();
     window.wait_for("");
-    window.draw(Some(Key::H));
     window.draw(None);
     let old = window.titlebar_icon("menu").rect.center();
     let new = window.titlebar_icon("open").rect.center();
@@ -429,7 +432,6 @@ fn refocus_does_not_drag_from_the_previous_cursor_position() {
     for same_frame in [true, false] {
         let mut window = TestWindow::sample_with_modifier_gestures();
         window.wait_for("");
-        window.draw(Some(Key::H));
         window.draw(None);
         let title = egui::pos2(500., 24.);
         let canvas = egui::pos2(540., 380.);
@@ -475,7 +477,6 @@ fn refocusing_waits_for_actual_pointer_movement_on_all_window_drag_surfaces() {
     for surface in ["canvas", "chrome", "settings", "menu", "recent", "backdrop"] {
         let mut window = TestWindow::sample_with_modifier_gestures();
         window.wait_for("");
-        window.draw(Some(Key::H));
         window.draw(None);
         let start = match surface {
             "canvas" => egui::pos2(540., 380.),
@@ -563,13 +564,29 @@ fn chrome_icons_follow_requested_order_and_pin_keeps_them_visible() {
     window.wait_for("01 Alpine Light.png");
     window.time += 0.25;
     window.draw(None);
-    let names = ["pin", "open", "menu", "close"];
+    #[cfg(not(windows))]
+    let names = [
+        "pin",
+        "open",
+        "menu",
+        #[cfg(not(target_os = "macos"))]
+        "close",
+    ];
+    #[cfg(windows)]
+    let names = ["menu", "open", "pin", "minimize", "maximize", "close"];
+    let edge = if cfg!(windows) {
+        0.
+    } else if cfg!(target_os = "macos") {
+        5.
+    } else {
+        11.
+    };
     let rects: Vec<_> = names
         .iter()
         .map(|name| window.titlebar_icon(name).rect)
         .collect();
     assert!(
-        (rects.last().unwrap().right() - (1080. - 4.)).abs() < 1.,
+        (rects.last().unwrap().right() - (1080. - edge)).abs() < 1.,
         "Titlebar icons must stay attached to the right edge: {:?}",
         rects
     );
@@ -589,10 +606,7 @@ fn chrome_icons_follow_requested_order_and_pin_keeps_them_visible() {
             _ => None,
         })
         .expect("Filename is missing from the titlebar");
-    assert!(
-        filename.right() < rects[0].left(),
-        "Filename overlaps the titlebar controls"
-    );
+    assert!(rects.iter().all(|rect| !filename.intersects(*rect)));
     let spread = window.titlebar_icon("spread").rect;
     let random = window.titlebar_icon("random").rect;
     assert!(spread.top() >= window.screen_size.y - 45.);
@@ -621,7 +635,6 @@ fn chrome_icons_follow_requested_order_and_pin_keeps_them_visible() {
         window.icon_has_stroke("spread", Color32::from_rgb(120, 185, 222)),
         "Active spread icon is not highlighted"
     );
-    window.click(window.titlebar_icon("pin").rect.center());
     assert!(
         window.icon_has_stroke("pin", Color32::from_rgb(231, 234, 236)),
         "Pinned controls icon is not highlighted"
@@ -633,7 +646,10 @@ fn chrome_icons_follow_requested_order_and_pin_keeps_them_visible() {
         window.titlebar_visible(),
         "Pinned controls hid when the pointer left"
     );
-    assert_eq!(window.photo_rects().0.top(), 47.);
+    assert_eq!(
+        window.photo_rects().0.top(),
+        crate::ui::viewer::top_bar_height(&window.ctx)
+    );
     assert_eq!(window.photo_rects().0.bottom(), window.screen_size.y - 123.);
     window.click(window.titlebar_icon("pin").rect.center());
     assert!(
@@ -661,14 +677,13 @@ fn chrome_icons_follow_requested_order_and_pin_keeps_them_visible() {
 }
 
 #[test]
-fn escape_closes_only_the_active_dialog_or_the_unblocked_viewer() {
+fn escape_dismisses_overlays_without_closing_the_viewer() {
     let mut window = TestWindow::sample_with_settings(&crate::core::settings::Settings {
         language: crate::i18n::Language::English,
         ..Default::default()
     });
     window.reveal_controls();
     window.wait_for("(1/5)");
-    window.draw(Some(Key::H));
     window.open_settings();
     for key in [
         Key::T,
@@ -747,6 +762,23 @@ fn escape_closes_only_the_active_dialog_or_the_unblocked_viewer() {
             .any(|c| matches!(c, egui::ViewportCommand::Fullscreen(true)))
     );
     window.draw(Some(Key::Escape));
+    assert!(
+        !window
+            .viewport_commands
+            .contains(&egui::ViewportCommand::Close)
+    );
+    let primary = egui::Modifiers {
+        command: true,
+        mac_cmd: cfg!(target_os = "macos"),
+        ctrl: !cfg!(target_os = "macos"),
+        ..Default::default()
+    };
+    window.draw_events(
+        [true, false]
+            .map(|pressed| key_event(Key::W, pressed, false, primary))
+            .into(),
+        primary,
+    );
     assert!(
         window
             .viewport_commands
@@ -860,6 +892,7 @@ fn bottom_controls_fit_the_minimum_window_with_zoom_in_visual_order() {
     assert!(value.left() > minus.x && value.right() < plus.x);
 }
 
+#[cfg(not(target_os = "macos"))]
 #[test]
 fn native_resize_edges_take_priority_over_titlebar_and_canvas_dragging() {
     for (point, direction, cursor) in [
@@ -944,7 +977,6 @@ fn default_modified_wheel_zooms_and_visits_actual_size_in_both_directions() {
             .set_pixels_per_point(if modifiers.mac_cmd { 2. } else { 1. });
         window.reveal_controls();
         window.wait_for("(1/5)");
-        window.draw(Some(Key::H));
         let wheel = |y| Event::MouseWheel {
             phase: egui::TouchPhase::Move,
             source: egui::MouseWheelSource::Wheel,

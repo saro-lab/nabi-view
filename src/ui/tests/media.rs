@@ -293,7 +293,9 @@ fn transparency_backdrop_is_canvas_only_without_changing_alpha() {
     assert_eq!(pixels.pixels()[0].a(), 0);
     assert_eq!(pixels.pixels()[40].a(), 128);
     assert_eq!(pixels.pixels()[80].a(), 255);
+    window.draw(Some(Key::H));
     for controls_visible in [false, true] {
+        assert_eq!(window.titlebar_visible(), controls_visible);
         let (clip, photo_rect) = window.photo_rects();
         let photo_index = window
             .paint

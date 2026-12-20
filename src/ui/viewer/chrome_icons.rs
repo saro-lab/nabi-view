@@ -1,5 +1,6 @@
 use super::{
-    ACCENT, HOVER, INK, MUTED, NARROW_WIDTH, SELECTION_FILL, TOUCH_TARGET, egui, focus_ring, tr,
+    ACCENT, HOVER, INK, MUTED, NARROW_WIDTH, SELECTION_FILL, TITLE_BUTTON_WIDTH, TOUCH_TARGET,
+    egui, focus_ring, tr,
 };
 use egui::emath::GuiRounding as _;
 
@@ -7,10 +8,6 @@ pub(super) fn heading(ui: &mut egui::Ui, icon: &str, text: egui::RichText) {
     let (rect, _) = ui.allocate_exact_size(egui::vec2(28., 24.), egui::Sense::hover());
     paint(ui.painter(), rect.center(), icon, INK, false);
     ui.heading(text.color(MUTED));
-}
-
-pub(super) fn button(ui: &mut egui::Ui, name: &str, label: &str, active: bool) -> egui::Response {
-    button_with_shortcut(ui, name, label, active, "")
 }
 
 pub(super) fn button_with_shortcut(
@@ -43,6 +40,48 @@ pub(super) fn sized_button(
     size: f32,
 ) -> egui::Response {
     let (_, rect) = ui.allocate_space(egui::Vec2::splat(size));
+    draw_button(ui, name, label, active, keys, rect, false)
+}
+
+pub(super) fn standard_title_size() -> f32 {
+    if crate::app::is_mobile() {
+        TOUCH_TARGET
+    } else {
+        TITLE_BUTTON_WIDTH
+    }
+}
+
+pub(super) fn standard_title_button(
+    ui: &mut egui::Ui,
+    name: &str,
+    label: &str,
+    active: bool,
+    keys: &str,
+) -> egui::Response {
+    sized_button(ui, name, label, active, keys, standard_title_size())
+}
+
+pub(super) fn compact_title_button(
+    ui: &mut egui::Ui,
+    name: &str,
+    label: &str,
+    active: bool,
+    keys: &str,
+) -> egui::Response {
+    let width = TITLE_BUTTON_WIDTH / ui.ctx().zoom_factor();
+    let (_, rect) = ui.allocate_space(egui::vec2(width, ui.max_rect().height()));
+    draw_button(ui, name, label, active, keys, rect, true)
+}
+
+fn draw_button(
+    ui: &egui::Ui,
+    name: &str,
+    label: &str,
+    active: bool,
+    keys: &str,
+    rect: egui::Rect,
+    compact: bool,
+) -> egui::Response {
     let response = ui.interact(
         rect,
         egui::Id::unique((
@@ -59,6 +98,12 @@ pub(super) fn sized_button(
     );
     response
         .widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, active, tr(label)));
+    let rect = if compact {
+        let size = (24. / ui.ctx().zoom_factor()).min(rect.height());
+        egui::Rect::from_center_size(rect.center(), egui::Vec2::splat(size))
+    } else {
+        rect
+    };
     let painter = ui.painter();
     let color = match (active, name) {
         (true, "pin") => INK,
@@ -79,7 +124,98 @@ pub(super) fn sized_button(
     if response.has_focus() {
         focus_ring(painter, rect);
     }
-    paint(painter, rect.center(), name, color, active);
+    if compact {
+        let layer = ui.layer_id();
+        let first = ui.ctx().graphics_mut(|g| g.entry(layer).next_idx());
+        paint(painter, rect.center(), name, color, active);
+        let height = 12. / ui.ctx().zoom_factor();
+        ui.ctx().graphics_mut(|g| {
+            let list = g.entry(layer);
+            let mut bounds = egui::Rect::NOTHING;
+            for entry in list.all_entries().skip(first.0) {
+                bounds |= entry.shape.visual_bounding_rect();
+            }
+            if bounds.is_positive() {
+                let scale = height / bounds.height();
+                let offset = rect.center().to_vec2() - bounds.center().to_vec2() * scale;
+                let transform = egui::emath::TSTransform::new(offset, scale);
+                for i in first.0..list.next_idx().0 {
+                    list.mutate_shape(egui::layers::ShapeIdx(i), |entry| {
+                        entry.shape.transform(transform)
+                    });
+                }
+            }
+        });
+    } else {
+        paint(painter, rect.center(), name, color, active);
+    }
+    tooltip(response, label, keys)
+}
+
+#[cfg(any(windows, test))]
+pub(super) fn window_button(
+    ui: &mut egui::Ui,
+    rect: egui::Rect,
+    name: &str,
+    keys: &str,
+) -> egui::Response {
+    let response = ui.interact(
+        rect,
+        egui::Id::unique(("titlebar", name)),
+        egui::Sense::click(),
+    );
+    let label = super::command_label(if name == "close" {
+        "close-window"
+    } else {
+        name
+    });
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tr(label)));
+    let painter = ui.painter();
+    let background = match (response.hovered(), name) {
+        (true, "close") => egui::Color32::from_rgb(196, 43, 28),
+        (true, _) => HOVER,
+        _ => super::BAR,
+    };
+    if response.hovered() {
+        painter.rect_filled(rect, 0., background);
+    }
+    if response.has_focus() {
+        focus_ring(painter, rect);
+    }
+
+    let scale = painter.pixels_per_point();
+    let zoom = ui.ctx().zoom_factor();
+    let width = (scale / zoom).round().max(1.) / scale;
+    let stroke = egui::Stroke::new(width, INK);
+    let size = egui::Vec2::splat((10. * scale / zoom).round() / scale);
+    let glyph =
+        egui::Rect::from_min_size((rect.center() - size * 0.5).round_to_pixels(scale), size);
+    match name {
+        "minimize" => {
+            let min =
+                egui::pos2(glyph.left(), rect.center().y - width * 0.5).round_to_pixels(scale);
+            let line = egui::Rect::from_min_size(min, egui::vec2(size.x, width));
+            painter.rect_filled(line, 0., INK);
+        }
+        "maximize" if ui.input(|i| i.viewport().maximized == Some(true)) => {
+            let offset = (2. * scale / zoom).round() / scale;
+            let mut back = glyph;
+            back.min.x += offset;
+            back.max.y -= offset;
+            let front = back.translate(egui::vec2(-offset, offset));
+            painter.rect_stroke(back, 0., stroke, egui::StrokeKind::Inside);
+            painter.rect(front, 0., background, stroke, egui::StrokeKind::Inside);
+        }
+        "maximize" => {
+            painter.rect_stroke(glyph, 0., stroke, egui::StrokeKind::Inside);
+        }
+        "close" => {
+            let cross = glyph.shrink(width * 0.5);
+            painter.line_segment([cross.left_top(), cross.right_bottom()], stroke);
+            painter.line_segment([cross.right_top(), cross.left_bottom()], stroke);
+        }
+        _ => unreachable!(),
+    }
     tooltip(response, label, keys)
 }
 
@@ -487,8 +623,8 @@ pub(super) fn paint(
         }
         "pin" => {
             let head = [
-                (-4.5, -7.75),
-                (4.5, -7.75),
+                (-4.5, -8.),
+                (4.5, -8.),
                 (3.25, -2.5),
                 (5.75, 1.25),
                 (5.75, 2.5),
@@ -511,7 +647,7 @@ pub(super) fn paint(
                 ));
             }
             g.outline(&head);
-            g.line((0., 2.5), (0., 8.5));
+            g.line((0., 2.5), (0., 8.));
         }
         "menu" => {
             for y in [-5.25, 0., 5.25] {
@@ -585,6 +721,119 @@ mod tests {
         .into_iter()
         .map(|s| s.shape)
         .collect()
+    }
+
+    #[test]
+    fn compact_title_glyphs_keep_equal_padding_and_height_at_different_scales() {
+        for (zoom, dpi, height) in [
+            (1., 1., 28.),
+            (0.5, 1.25, 32.),
+            (1.25, 1.5, 28.),
+            (1.75, 1.75, 32.),
+            (2., 2., 28.),
+        ] {
+            let ctx = egui::Context::default();
+            ctx.options_mut(|o| o.zoom_factor = zoom);
+            // Atlas discs include transparent padding outside the visible stroke caps.
+            ctx.tessellation_options_mut(|o| o.prerasterized_discs = false);
+            let mut input = egui::RawInput::default();
+            input
+                .viewports
+                .get_mut(&input.viewport_id)
+                .unwrap()
+                .native_pixels_per_point = Some(dpi);
+            let bar = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(96., height) / zoom);
+            let output = ctx.run_ui(input, |ui| {
+                let mut row = ui.new_child(
+                    egui::UiBuilder::new()
+                        .max_rect(bar)
+                        .layout(egui::Layout::left_to_right(egui::Align::Center)),
+                );
+                row.spacing_mut().item_spacing.x = 0.;
+                for name in ["pin", "open", "menu"] {
+                    compact_title_button(&mut row, name, name, name == "pin", "");
+                }
+            });
+            for name in ["pin", "open", "menu"] {
+                let button = ctx
+                    .read_response(egui::Id::unique(("titlebar", name)))
+                    .unwrap()
+                    .rect;
+                let glyph = output
+                    .shapes
+                    .iter()
+                    .filter(|s| {
+                        !matches!(s.shape, egui::Shape::Rect(_))
+                            && button.contains(s.shape.visual_bounding_rect().center())
+                    })
+                    .cloned()
+                    .collect();
+                let mut bounds = egui::Rect::NOTHING;
+                for primitive in ctx.tessellate(glyph, output.pixels_per_point) {
+                    if let egui::epaint::Primitive::Mesh(mesh) = primitive.primitive {
+                        bounds |= mesh.calc_bounds();
+                    }
+                }
+                let center = bounds.center().y * zoom;
+                let ink = bounds.height() * zoom - 1. / dpi;
+                assert!(
+                    (center - height / 2.).abs() < 0.1,
+                    "{name} {zoom}×: {center}"
+                );
+                assert!((ink - 12.).abs() < 0.15, "{name} {zoom}×: {ink}");
+            }
+        }
+    }
+
+    #[test]
+    fn windows_caption_buttons_keep_full_hit_targets_and_pixel_aligned_symbols() {
+        let rect = egui::Rect::from_min_size(
+            egui::pos2(32., 32.),
+            egui::vec2(40., super::super::COMPACT_TOP_BAR_HEIGHT),
+        );
+        for scale in [1., 1.25, 1.5, 2., 3.] {
+            for (name, maximized, parts) in [
+                ("minimize", false, 1),
+                ("maximize", false, 1),
+                ("maximize", true, 2),
+                ("close", false, 2),
+            ] {
+                let ctx = egui::Context::default();
+                let mut input = egui::RawInput::default();
+                let viewport = input.viewports.get_mut(&egui::ViewportId::ROOT).unwrap();
+                viewport.native_pixels_per_point = Some(scale);
+                viewport.maximized = Some(maximized);
+                let draw = |ui: &mut egui::Ui| {
+                    let response = window_button(ui, rect, name, "");
+                    assert_eq!(response.rect, rect);
+                    assert_eq!(response.id, egui::Id::unique(("titlebar", name)));
+                };
+                let output = ctx.run_ui(input.clone(), draw);
+                let mut bounds = egui::Rect::NOTHING;
+                let mut count = 0;
+                for shape in output.shapes {
+                    let part = shape.shape.visual_bounding_rect();
+                    if part.is_positive() {
+                        bounds |= part;
+                        count += 1;
+                    }
+                }
+                assert_eq!(count, parts);
+                assert!((bounds.width() - 10.).abs() * scale <= 0.501);
+                assert!(((bounds.center() - rect.center()) * scale).abs().max_elem() <= 0.501);
+                for corner in [bounds.min, bounds.max] {
+                    let pixels = corner.to_vec2() * scale;
+                    assert!((pixels - pixels.round()).abs().max_elem() < 0.001);
+                }
+                input.events.push(egui::Event::PointerMoved(rect.center()));
+                let hovered = ctx.run_ui(input, draw);
+                assert!(hovered.shapes.iter().any(|shape| {
+                    matches!(&shape.shape, egui::Shape::Rect(bg) if bg.rect == rect
+                        && bg.corner_radius == egui::CornerRadius::ZERO
+                        && (bg.fill.r() > bg.fill.g()) == (name == "close"))
+                }));
+            }
+        }
     }
 
     #[test]

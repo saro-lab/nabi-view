@@ -58,7 +58,7 @@ pub(crate) fn notices_path() -> Option<PathBuf> {
 #[cfg(target_os = "macos")]
 pub(crate) enum OpenRequest {
     Here(PathBuf),
-    New(Option<PathBuf>),
+    New(PathBuf),
 }
 
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
@@ -97,7 +97,6 @@ fn desktop_icon() -> egui::IconData {
 
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
 pub fn run_desktop() -> eframe::Result {
-    crate::platform::fonts::prepare();
     let mut args = std::env::args_os()
         .skip(1)
         .filter(|arg| !arg.to_string_lossy().starts_with("-psn_"))
@@ -109,8 +108,15 @@ pub fn run_desktop() -> eframe::Result {
         .map(PathBuf::from)
         .map(|p| std::path::absolute(&p).unwrap_or(p));
     let input = paths.next();
+    #[cfg(any(windows, target_os = "macos"))]
+    let explicit_start = _new_window || preview || input.is_some();
+    #[cfg(windows)]
+    if !explicit_start && crate::platform::windows_viewer::activate_last() {
+        return Ok(());
+    }
+    crate::platform::fonts::prepare();
     #[cfg(target_os = "macos")]
-    mac_open::install(_new_window || input.is_some());
+    mac_open::install(explicit_start, preview);
     let store = if preview {
         dirs::cache_dir()
             .ok_or_else(|| "App cache is unavailable".to_owned())
@@ -134,7 +140,11 @@ pub fn run_desktop() -> eframe::Result {
         viewport: egui::ViewportBuilder::default()
             .with_icon(desktop_icon())
             .with_app_id("saro.nabi.view")
-            .with_decorations(preview)
+            .with_decorations(preview || cfg!(target_os = "macos"))
+            .with_fullsize_content_view(!preview)
+            .with_titlebar_shown(preview)
+            .with_title_shown(preview)
+            .with_titlebar_buttons_shown(true)
             .with_has_shadow(preview)
             .with_inner_size(window_size)
             .with_min_inner_size(if preview {
@@ -156,9 +166,10 @@ pub fn run_desktop() -> eframe::Result {
             if !preview && let Some(window) = cc.winit_window() {
                 use winit::platform::windows::WindowExtWindows as _;
                 window.set_undecorated_shadow(false);
+                crate::platform::windows_viewer::register(window);
             }
             #[cfg(target_os = "macos")]
-            mac_open::set_context(cc.egui_ctx.clone());
+            mac_open::set_context(cc);
             #[cfg(target_os = "macos")]
             let input = mac_open::take_initial().or(input);
             let mut viewer = viewer::Viewer::new(cc, input, store);

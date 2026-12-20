@@ -119,7 +119,12 @@ fn rtl_recent_rows_mirror_their_controls_and_remove_only_history() {
         .ctx
         .read_response(egui::Id::unique(("titlebar", "menu")))
         .unwrap();
-    assert!(window.titlebar_icon("open").rect.right() <= menu.rect.left());
+    let open = window.titlebar_icon("open").rect;
+    if cfg!(windows) {
+        assert!(menu.rect.right() <= open.left());
+    } else {
+        assert!(open.right() <= menu.rect.left());
+    }
     window.click(menu.rect.center());
     for _ in 0..3 {
         window.draw(None);

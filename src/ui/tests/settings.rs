@@ -612,7 +612,6 @@ fn flip_shortcuts_preserve_source_pixels_navigation_and_reopened_view() {
     window.screen_size.x = 1280.;
     window.reveal_controls();
     window.wait_for("(1/5)");
-    window.draw(Some(Key::H));
     let first_path = window
         ._images
         .as_ref()
@@ -695,7 +694,6 @@ fn alternate_navigation_and_direct_layout_shortcuts_keep_the_current_page() {
     let mut window = TestWindow::sample();
     window.reveal_controls();
     window.wait_for("(1/5)");
-    window.draw(Some(Key::H));
     window.time += 0.25;
     window.draw(None);
     window.draw(Some(Key::D));
@@ -777,7 +775,6 @@ fn trash_shortcuts_restore_batches_lifo_and_fall_back_to_the_focused_spread() {
     );
     window.reveal_controls();
     window.wait_for("(1/4)");
-    window.draw(Some(Key::H));
 
     shift_navigation(&mut window, Key::ArrowRight);
     window.draw(Some(Key::ArrowRight));
@@ -1066,7 +1063,6 @@ fn shortcut_rows_can_be_added_edited_deleted_and_reset_without_resetting_other_s
     });
     window.reveal_controls();
     window.wait_for("(1/5)");
-    window.click(window.titlebar_icon("pin").rect.center());
     window.open_settings();
     window.click(window.label_position("Keyboard shortcuts"));
     let text = window.draw(None).0;
@@ -1251,7 +1247,7 @@ fn shortcut_rows_can_be_added_edited_deleted_and_reset_without_resetting_other_s
         .as_ref()
         .unwrap()
         .iter()
-        .position(|row| row.action == "close-window" && row.key == "Escape")
+        .position(|row| row.action == "clear-selection" && row.key == "Escape")
         .unwrap();
     window.click(window.label_position("Search by shortcut"));
     window.draw(Some(Key::Escape));
@@ -1264,7 +1260,7 @@ fn shortcut_rows_can_be_added_edited_deleted_and_reset_without_resetting_other_s
     let text = window.draw(None).0;
     assert!(text.contains("Search by shortcut") && text.contains("Clear shortcut search"));
     assert!(
-        text.contains("Close window"),
+        text.contains("Clear selection"),
         "The first Esc must search for its registered row"
     );
     assert!(!text.contains(crate::i18n::tr("no-shortcuts-match-this-key")));
@@ -1331,7 +1327,6 @@ fn imported_ctrl_shortcut_matches_platform_input_and_shortcut_search() {
     });
     window.reveal_controls();
     window.wait_for("(1/5)");
-    window.click(window.titlebar_icon("pin").rect.center());
     let ctrl_o = |window: &mut TestWindow| {
         let modifiers = egui::Modifiers {
             command: !cfg!(target_os = "macos"),
@@ -1383,7 +1378,6 @@ fn a_partial_shortcut_list_runs_only_its_registered_rows() {
     });
     window.reveal_controls();
     window.wait_for("(1/5)");
-    window.click(window.titlebar_icon("pin").rect.center());
     for key in [Key::D, Key::ArrowRight, Key::N] {
         window.draw(Some(key));
         assert!(
@@ -1431,7 +1425,6 @@ fn resetting_a_legacy_shortcut_map_removes_its_window_binding_before_navigation(
     });
     window.reveal_controls();
     window.wait_for("(1/5)");
-    window.click(window.titlebar_icon("pin").rect.center());
     window.open_settings();
     window.click(window.label_position("Keyboard shortcuts"));
     let text = window.draw(None).0;
@@ -1679,7 +1672,6 @@ fn modified_mouse_input_respects_settings_and_zoom_editing() {
     let mut window = TestWindow::sample();
     window.reveal_controls();
     window.wait_for("(1/5)");
-    window.draw(Some(Key::H));
     let before = window.photo_rects();
     window.click(zoom_widget(&window, "zoom-value").rect.center());
     window.pointer(540., 380.);

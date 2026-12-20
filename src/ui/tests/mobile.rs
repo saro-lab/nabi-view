@@ -949,7 +949,7 @@ fn window_mode_hides_orientation_and_preserves_saved_preference_and_keys() {
 }
 
 #[test]
-fn desktop_keeps_zoom_and_close_without_orientation() {
+fn desktop_keeps_zoom_and_uses_platform_window_buttons_without_orientation() {
     let mut window = TestWindow::sample();
     window.reveal_controls();
     window.wait_for("(1/5)");
@@ -959,12 +959,16 @@ fn desktop_keeps_zoom_and_close_without_orientation() {
             .read_response(egui::Id::unique("zoom-value"))
             .is_some()
     );
-    assert!(
-        window
-            .ctx
-            .read_response(egui::Id::unique(("titlebar", "close")))
-            .is_some()
-    );
+    for name in ["close", "minimize"] {
+        assert_eq!(
+            window
+                .ctx
+                .read_response(egui::Id::unique(("titlebar", name)))
+                .is_some(),
+            !cfg!(target_os = "macos"),
+            "unexpected desktop button state for {name}"
+        );
+    }
     for name in ["orientation", "share"] {
         assert!(
             window

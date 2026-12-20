@@ -54,7 +54,7 @@ fn idle_empty_window_sleeps_and_wakes_for_menu_and_fullscreen_input() {
 }
 
 #[test]
-fn mobile_brand_opens_recent_and_bookmarks_with_a_full_touch_target() {
+fn mobile_open_button_keeps_its_full_touch_target_without_a_second_home_button() {
     let _phone = PhonePreview::enter();
     for language in [
         crate::i18n::Language::English,
@@ -84,15 +84,21 @@ fn mobile_brand_opens_recent_and_bookmarks_with_a_full_touch_target() {
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
         let photo = window.photo_rects().1;
-        let home = window.titlebar_icon("home").rect;
-        assert!(home.width() >= 44. && home.height() >= 44.);
+        let open = window.titlebar_icon("open").rect;
+        assert!(open.width() >= 44. && open.height() >= 44.);
+        assert!(
+            window
+                .ctx
+                .read_response(egui::Id::unique(("titlebar", "home")))
+                .is_none()
+        );
         assert!(
             window
                 .ctx
                 .read_response(egui::Id::unique(("titlebar", "minimize")))
                 .is_none()
         );
-        window.click(home.left_center() + egui::vec2(3., 0.));
+        window.click(open.left_center() + egui::vec2(3., 0.));
         let text = window.draw(None).0;
         assert!(
             text.contains(tr("recent")) && text.contains(tr("bookmarks")),
@@ -178,7 +184,12 @@ fn toolbar_and_menu_open_the_same_screen_on_desktop_and_mobile() {
             window.wait_for("(1/5)");
             let open = window.titlebar_icon("open").rect;
             let menu = window.titlebar_icon("menu").rect;
-            assert!(open.right() <= menu.left() && menu.left() - open.right() < 16.);
+            let gap = if cfg!(windows) && !mobile {
+                open.left() - menu.right()
+            } else {
+                menu.left() - open.right()
+            };
+            assert!((0. ..16.).contains(&gap));
             assert!(
                 window
                     .ctx
@@ -214,10 +225,14 @@ fn toolbar_and_menu_open_the_same_screen_on_desktop_and_mobile() {
 }
 
 #[test]
-fn desktop_brand_keeps_its_existing_non_navigation_behavior() {
+fn desktop_title_has_no_brand_image_or_home_button() {
     let mut window = TestWindow::sample();
     window.reveal_controls();
     window.wait_for("(1/5)");
+    let bar = window.titlebar_icon("menu").rect;
+    assert!(!window.paint.iter().any(|shape| {
+        matches!(&shape.shape, Shape::Mesh(mesh) if mesh.calc_bounds().center().y <= bar.bottom())
+    }));
     assert!(
         window
             .ctx
@@ -277,6 +292,7 @@ fn chrome_tooltips_show_current_native_shortcuts_on_a_smaller_second_line() {
             shortcut_label("Primary+Shift+I"),
         ),
         ("pin", "Pin controls", "H".into()),
+        #[cfg(not(target_os = "macos"))]
         ("close", "Close window", shortcut_label("Primary+W")),
         ("spread", tr("single-page-view"), "B".into()),
         ("random", "Random order", "Y".into()),
@@ -313,6 +329,7 @@ fn chrome_tooltips_show_current_native_shortcuts_on_a_smaller_second_line() {
     }
 }
 
+#[cfg(not(any(windows, target_os = "macos")))]
 #[test]
 fn minimize_stays_immediately_left_of_close_in_both_layout_directions() {
     use crate::i18n::Language;
@@ -339,11 +356,7 @@ fn minimize_stays_immediately_left_of_close_in_both_layout_directions() {
             assert!(window.ctx.viewport_rect().contains_rect(minimize));
             assert!(window.ctx.viewport_rect().contains_rect(close));
             if !rtl {
-                let gap = width - (close.center().x + 6.);
-                assert!(
-                    (gap - 14.).abs() <= 1.,
-                    "close glyph is {gap}px from the edge at {width}px"
-                );
+                assert!((width - close.right() - 11.).abs() <= 0.1);
             }
         }
     }
@@ -355,6 +368,7 @@ fn short_chrome_tooltips_stay_on_one_line_when_the_screen_has_room() {
         ("move", "move-images"),
         ("open", "open"),
         ("metadata", "image-metadata"),
+        #[cfg(not(target_os = "macos"))]
         ("close", "close-window"),
     ];
     for scale in [1., 1.25, 1.5, 1.75] {

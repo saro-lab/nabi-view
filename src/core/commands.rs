@@ -22,7 +22,7 @@ pub(crate) const COMMANDS: &[(&str, &str, &str)] = &[
     ("page-next", "move-forward-one-page", "Alt+Right"),
     ("check", "toggle-checks", "Space"),
     ("select-all", "select-all", "Primary+A"),
-    ("clear-selection", "clear-selection", ""),
+    ("clear-selection", "clear-selection", "Escape"),
     ("check-prev", "check-and-go-to-previous", "Shift+Left"),
     ("check-next", "check-and-go-to-next", "Shift+Right"),
     ("move", "move-images", "M"),
@@ -72,7 +72,7 @@ pub(crate) const COMMANDS: &[(&str, &str, &str)] = &[
     ("in", "zoom-in", "Equals"),
     ("out", "zoom-out", "Minus"),
     ("fullscreen", "toggle-full-screen", "Primary+Enter"),
-    ("chrome", "hide-or-show-controls", "H"),
+    ("chrome", "pin-controls", "H"),
     ("settings", "settings", "Primary+Comma"),
     ("about", "about", "F1"),
     ("remember", "remember-recent-items", ""),
@@ -97,7 +97,6 @@ pub(crate) const DEFAULT_ALTERNATE_SHORTCUTS: &[(&str, &str)] = &[
     ("check-next", "Shift+D"),
     ("trash", "Backspace"),
     ("trash", "Primary+E"),
-    ("close-window", "Escape"),
     ("fullscreen", "F"),
     ("metadata", "I"),
     ("settings", "Ctrl+S"),
@@ -216,9 +215,15 @@ pub(crate) fn validate_keys(s: &Settings) -> Result<(), String> {
     validate_keys_for_platform(s, cfg!(target_os = "macos"))
 }
 pub(crate) fn validate_keys_for_platform(s: &Settings, macos: bool) -> Result<(), String> {
-    let mut normalized = s.clone();
-    normalized.normalize();
-    let rows = normalized.keyboard_shortcuts.as_deref().unwrap_or_default();
+    // Validate editor rows as entered. Only legacy maps need conversion here.
+    let mut legacy;
+    let rows = if let Some(rows) = &s.keyboard_shortcuts {
+        rows.as_slice()
+    } else {
+        legacy = s.clone();
+        legacy.normalize();
+        legacy.keyboard_shortcuts.as_deref().unwrap_or_default()
+    };
     if rows.len() > crate::core::settings::MAX_SHORTCUTS {
         return Err(tr("a-maximum-of-256-shortcuts-can-be-registered").into());
     }
@@ -245,7 +250,7 @@ pub(crate) fn validate_chord(id: &str, chord: &str) -> Result<(), String> {
         rest = rest.strip_prefix(modifier).unwrap_or(rest);
     }
     if !KEY_NAMES.contains(&rest)
-        || (rest == "Escape" && (id != "close-window" || chord != "Escape"))
+        || (rest == "Escape" && (id != "clear-selection" || chord != "Escape"))
     {
         return Err(format!(
             "Invalid or reserved shortcut: {}",

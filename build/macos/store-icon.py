@@ -21,7 +21,7 @@ def install_icon(app):
     info = plistlib.loads(plist.read_bytes())
     partial = app.parent / "icon-info.plist"
     subprocess.run([
-        "xcrun", "actool", "platforms/ios/AppIcon.icon", "--compile", resources,
+        "xcrun", "actool", Path("platforms/ios/AppIcon.icon").resolve(), "--compile", resources,
         "--platform", "macosx", "--minimum-deployment-target", info["LSMinimumSystemVersion"],
         "--app-icon", "AppIcon", "--output-partial-info-plist", partial,
         "--output-format", "human-readable-text",

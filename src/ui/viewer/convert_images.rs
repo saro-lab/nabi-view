@@ -754,7 +754,7 @@ impl Viewer {
             false
         } else {
             overlay::show(ctx, "convert-images-window", self.fullscreen, |ui| {
-                crate::ui::direction::horizontal(ui, |ui| {
+                crate::ui::direction::window_row(ui, |ui| {
                     ui.heading(tr("convert-images"));
                     ui.with_layout(crate::ui::direction::trailing(), |ui| {
                         if forms::icon(ui, "convert-close", "back-to-viewer").clicked() {

@@ -119,7 +119,7 @@
   "shortcut-key": "Sneltoetscombinatie",
   "shortcut-action": "Sneltoetsactie",
   "record-shortcut": "Toetscombinatie vastleggen",
-  "esc-can-be-assigned-to-close-window-for-other-actions-it-cancels-key-recording": "Esc kan worden toegewezen aan Venster sluiten. Bij andere acties annuleert Esc het vastleggen van de toetscombinatie.",
+  "esc-can-be-assigned-to-clear-selection-for-other-actions-it-cancels-key-recording": "Esc kan worden toegewezen aan {action}. Bij andere acties annuleert Esc het vastleggen van de toetscombinatie.",
   "save-shortcut": "Sneltoets opslaan",
   "delete-shortcut": "Sneltoets verwijderen",
   "the-shortcut-list-changed-cancel-and-choose-the-row-again": "De sneltoetslijst is gewijzigd. Annuleer en selecteer de rij opnieuw.",

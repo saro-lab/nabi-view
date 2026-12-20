@@ -119,7 +119,7 @@
   "shortcut-key": "快捷键",
   "shortcut-action": "快捷键操作",
   "record-shortcut": "录入组合键",
-  "esc-can-be-assigned-to-close-window-for-other-actions-it-cancels-key-recording": "可将 Esc 指定为“关闭窗口”的快捷键。为其他操作录入按键时，按 Esc 会取消录入。",
+  "esc-can-be-assigned-to-clear-selection-for-other-actions-it-cancels-key-recording": "可将 Esc 指定为“{action}”的快捷键。为其他操作录入按键时，按 Esc 会取消录入。",
   "save-shortcut": "保存快捷键",
   "delete-shortcut": "删除快捷键",
   "the-shortcut-list-changed-cancel-and-choose-the-row-again": "快捷键列表已更改，请取消后重新选择该行。",

@@ -3,7 +3,7 @@ use super::*;
 impl Viewer {
     fn scroll_image_vertical(&mut self, id: &str, ctx: &egui::Context) {
         let screen = self.mobile_viewport.unwrap_or_else(|| ctx.viewport_rect());
-        let canvas = self.image_canvas(screen).size();
+        let canvas = self.image_canvas(screen, ctx).size();
         let Some((bottom, top)) = self.vertical_pan_limits(canvas, ctx) else {
             if self.current_images_pending()
                 && (self.presentation.images.is_empty()
@@ -173,7 +173,6 @@ impl Viewer {
                 } else {
                     self.inspector.open = true;
                 }
-                self.hide_controls = !self.inspector.open;
                 self.controls_hide_at = Some(0.);
             }
             "new-window" => {
@@ -405,6 +404,11 @@ impl Viewer {
             "in" => self.change_zoom(ctx, ZOOM_STEP),
             "out" => self.change_zoom(ctx, 1. / ZOOM_STEP),
             "fullscreen" => {
+                #[cfg(target_os = "macos")]
+                if self.native_fullscreen {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));
+                    return;
+                }
                 #[cfg(any(target_os = "ios", target_os = "android"))]
                 {
                     self.fullscreen = !self.fullscreen;
@@ -425,9 +429,9 @@ impl Viewer {
                 }
             }
             "chrome" => {
-                self.hide_controls = !self.hide_controls;
+                self.controls_pinned = !self.fixed_controls();
                 self.controls_hide_at = Some(0.);
-                if self.hide_controls {
+                if !self.controls_pinned {
                     self.inspector.close();
                 }
             }

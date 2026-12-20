@@ -87,7 +87,6 @@ fn tall_image_keys_scroll_by_canvas_height_and_stop_at_both_edges() {
     let mut window = TestWindow::open(Some(folder.path().join("02.png")));
     window.reveal_controls();
     window.wait_for("(2/3)");
-    window.draw(Some(Key::H));
     let (canvas, photo) = window.photo_rects();
     let step = canvas.height() * 0.1;
     let assert_top = |window: &TestWindow, expected: f32| {
@@ -526,7 +525,6 @@ fn wheel_navigation_counts_events_instead_of_magnitude_or_smooth_scroll_frames()
     let mut window = TestWindow::sample();
     window.reveal_controls();
     window.wait_for("(1/5)");
-    window.draw(Some(Key::H));
     window.pointer(540., 380.);
     window.time += 0.1;
     window.draw(None);

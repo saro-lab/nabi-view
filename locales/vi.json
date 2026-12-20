@@ -119,7 +119,7 @@
   "shortcut-key": "Tổ hợp phím",
   "shortcut-action": "Thao tác",
   "record-shortcut": "Nhập tổ hợp phím",
-  "esc-can-be-assigned-to-close-window-for-other-actions-it-cancels-key-recording": "Có thể gán Esc cho thao tác Đóng cửa sổ. Với thao tác khác, Esc sẽ hủy việc nhập tổ hợp phím.",
+  "esc-can-be-assigned-to-clear-selection-for-other-actions-it-cancels-key-recording": "Có thể gán Esc cho thao tác {action}. Với thao tác khác, Esc sẽ hủy việc nhập tổ hợp phím.",
   "save-shortcut": "Lưu phím tắt",
   "delete-shortcut": "Xóa phím tắt",
   "the-shortcut-list-changed-cancel-and-choose-the-row-again": "Danh sách phím tắt đã thay đổi. Hãy hủy và chọn lại hàng.",

@@ -119,7 +119,7 @@
   "shortcut-key": "Billentyűkombináció",
   "shortcut-action": "Művelet",
   "record-shortcut": "Billentyűparancs rögzítése",
-  "esc-can-be-assigned-to-close-window-for-other-actions-it-cancels-key-recording": "Az Esc hozzárendelhető az ablak bezárásához. Más műveleteknél megszakítja a rögzítést.",
+  "esc-can-be-assigned-to-clear-selection-for-other-actions-it-cancels-key-recording": "Az Esc a(z) „{action}” művelethez rendelhető. Más műveleteknél megszakítja a rögzítést.",
   "save-shortcut": "Billentyűparancs mentése",
   "delete-shortcut": "Billentyűparancs törlése",
   "the-shortcut-list-changed-cancel-and-choose-the-row-again": "A billentyűparancsok listája megváltozott. Szakítsa meg a szerkesztést, és válassza ki újra a sort.",

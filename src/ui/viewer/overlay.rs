@@ -19,7 +19,7 @@ pub(super) fn header(ui: &mut egui::Ui, title: &str, close_id: &str) -> bool {
 
 pub(super) fn title_row(ui: &mut egui::Ui, title: &str, close_id: &str) -> bool {
     let mut close = false;
-    crate::ui::direction::horizontal(ui, |ui| {
+    crate::ui::direction::window_row(ui, |ui| {
         ui.heading(tr(title));
         ui.with_layout(crate::ui::direction::trailing(), |ui| {
             close = forms::icon(ui, close_id, "back-to-viewer").clicked();

@@ -1,5 +1,62 @@
 use super::*;
 
+#[cfg(target_os = "macos")]
+#[test]
+fn compact_headers_avoid_native_buttons_independently_of_app_language() {
+    use crate::i18n::{Language, tr};
+
+    for language in [Language::English, Language::Arabic] {
+        for inset in [88_f32, -88.] {
+            let mut window = TestWindow::open_with_settings(
+                None,
+                &crate::core::settings::Settings {
+                    language: language.clone(),
+                    ..Default::default()
+                },
+            );
+            window.screen_size = egui::vec2(560., 420.);
+            window.ctx.data_mut(|data| {
+                data.insert_temp(egui::Id::unique("mac-traffic-lights"), (inset, 32_f32));
+            });
+            let check_header = |window: &mut TestWindow, title: &str, close: Option<&str>| {
+                for _ in 0..4 {
+                    window.draw(None);
+                }
+                let mut safe = window.ctx.viewport_rect();
+                safe.min.x += inset.max(0.);
+                safe.max.x += inset.min(0.);
+                let label = window
+                    .paint
+                    .iter()
+                    .find_map(|s| match &s.shape {
+                        Shape::Text(t) if t.galley.job.text == tr(title) && t.pos.y < 48. => {
+                            Some(t.visual_bounding_rect())
+                        }
+                        _ => None,
+                    })
+                    .unwrap();
+                assert!(
+                    safe.contains_rect(label),
+                    "{title} {label:?} outside {safe:?}"
+                );
+                if let Some(id) = close {
+                    let button = window
+                        .ctx
+                        .read_response(egui::Id::unique(("titlebar", id)))
+                        .unwrap();
+                    assert!(safe.contains_rect(button.rect));
+                    assert_eq!(button.rect.center().x < label.center().x, language.is_rtl());
+                }
+            };
+            check_header(&mut window, "open", Some("library-close"));
+            window.draw(Some(Key::Escape));
+            check_header(&mut window, "menu", None);
+            window.open_settings();
+            check_header(&mut window, "settings", Some("settings-close"));
+        }
+    }
+}
+
 #[test]
 fn recent_overlay_keeps_emptied_folder_and_opens_first_image() {
     let mut window = TestWindow::open(None);
@@ -406,7 +463,6 @@ fn recent_overlay_blocks_background_and_opens_a_folder_in_an_empty_window() {
     let mut window = TestWindow::sample();
     window.reveal_controls();
     window.wait_for("(1/5)");
-    window.draw(Some(Key::H));
     window.click(window.titlebar_icon("menu").rect.center());
     let recent = window
         .ctx
@@ -474,7 +530,6 @@ fn centered_icon_menu_scrolls_and_executes_without_background_input() {
     window.reveal_controls();
     window.wait_for("(1/5)");
     let focused_texture = window.photo_texture();
-    window.draw(Some(Key::H));
     window.click(window.titlebar_icon("menu").rect.center());
     for size in [
         egui::vec2(1080., 760.),
@@ -711,7 +766,6 @@ fn centered_icon_menu_applies_view_mode_and_dismisses_with_close_or_backdrop() {
     });
     window.reveal_controls();
     window.wait_for("(1/5)");
-    window.draw(Some(Key::H));
     window.click(window.titlebar_icon("menu").rect.center());
     window.draw(None);
     let width = window

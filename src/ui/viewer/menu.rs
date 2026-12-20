@@ -48,7 +48,9 @@ impl Viewer {
         let dismissed = overlay::show_menu(ctx, self.fullscreen, default_menu, |ui| {
             if default_menu {
                 if overlay::compact(ctx) {
-                    ui.heading(tr("menu"));
+                    crate::ui::direction::window_header(ui, |ui| {
+                        ui.heading(tr("menu"));
+                    });
                     ui.add_space(4.);
                 }
             } else {

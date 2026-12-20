@@ -87,20 +87,15 @@ impl Viewer {
         }
     }
 
-    pub(super) fn image_canvas(&self, screen: Rect) -> Rect {
-        let reserve_controls = if crate::app::is_mobile() {
-            !self.fullscreen
-        } else {
-            !self.hide_controls
-        };
-        if reserve_controls && !self.settings_open {
-            return self.chrome_layout(screen).canvas;
+    pub(super) fn image_canvas(&self, screen: Rect, ctx: &egui::Context) -> Rect {
+        if self.fixed_controls() && !self.settings_open {
+            return self.chrome_layout(screen, ctx).canvas;
         }
         self.unobstructed_rect(screen)
     }
 
-    pub(super) fn update_fit_limit(&mut self, screen: Rect, pixels_per_point: f32) {
-        let size = self.image_canvas(screen).size();
+    pub(super) fn update_fit_limit(&mut self, canvas: Rect, pixels_per_point: f32) {
+        let size = canvas.size();
         if !size.is_finite()
             || size.x <= 0.
             || size.y <= 0.
@@ -175,7 +170,7 @@ impl Viewer {
             return self.zoom * 100.;
         };
         let (a, b) = self.focus_span();
-        let mut slot = self.image_canvas(ctx.viewport_rect()).size();
+        let mut slot = self.image_canvas(ctx.viewport_rect(), ctx).size();
         if a != b {
             slot.x /= 2.;
         }
@@ -212,13 +207,6 @@ impl Viewer {
             .and_then(|issue| issue.notice_top)
         {
             base.max.y = base.max.y.min(top - 6.).max(base.min.y);
-        }
-        if !crate::app::is_mobile()
-            && self.controls_visible
-            && self.hide_controls
-            && !self.settings_open
-        {
-            base.min.y += TOP_BAR_HEIGHT;
         }
         let mut overlays = vec![Rect::from_min_max(
             base.min,
@@ -274,8 +262,8 @@ impl Viewer {
             .frame(egui::Frame::NONE.fill(background))
             .show(root, |ui| {
                 let screen = ui.available_rect_before_wrap();
-                self.update_fit_limit(screen, ctx.pixels_per_point());
-                let canvas = self.image_canvas(screen);
+                let canvas = self.image_canvas(screen, ctx);
+                self.update_fit_limit(canvas, ctx.pixels_per_point());
                 let response = ui.allocate_rect(canvas, egui::Sense::click_and_drag());
                 if self.files.is_empty() {
                     self.canvas_pointer(ctx, &response, false);

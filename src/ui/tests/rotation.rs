@@ -47,7 +47,6 @@ fn rotation_and_screen_flips_follow_each_command_without_changing_source_pixels(
     let mut window = TestWindow::sample_with_settings(&settings);
     window.reveal_controls();
     window.wait_for("(1/5)");
-    window.draw(Some(Key::H));
     let path = window
         ._images
         .as_ref()

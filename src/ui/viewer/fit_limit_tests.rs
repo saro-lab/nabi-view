@@ -210,8 +210,9 @@ fn empty_viewport_and_canvas_share_safe_area_chrome_and_pixel_scale() {
             Err("fit fixture".into()),
         );
         app.memory_monitor = crate::core::cache::Monitor::disabled();
+        assert!(app.fixed_controls(), "Normal view must start pinned");
         app.fullscreen = fullscreen;
-        app.hide_controls = !pinned;
+        app.controls_pinned = pinned;
         draw(&mut app, &ctx, input(size, ppp, insets, &ctx));
         assert!(app.files.is_empty());
         assert_eq!(app.fit_limit, expected);

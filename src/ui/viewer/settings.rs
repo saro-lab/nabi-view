@@ -112,7 +112,7 @@ impl Viewer {
                         ui.spacing_mut().icon_spacing += 4.;
                         ui.set_min_size(ctx.viewport_rect().size() - egui::vec2(24., 24.));
                         ui.set_max_size(ctx.viewport_rect().size() - egui::vec2(24., 24.));
-                        crate::ui::direction::horizontal(ui, |ui| {
+                        crate::ui::direction::window_row(ui, |ui| {
                             chrome_icons::heading(ui, "settings", RichText::new(tr("settings")));
                             ui.with_layout(crate::ui::direction::trailing(), |ui| {
                                 if forms::icon(ui, "settings-close", "back-to-viewer").clicked() {
@@ -1204,7 +1204,8 @@ impl Viewer {
                 editor.listening = !editor.listening;
                 editor.error.clear();
             }
-            ui.label(RichText::new(tr("esc-can-be-assigned-to-close-window-for-other-actions-it-cancels-key-recording")).small().color(MUTED));
+            let hint = crate::i18n::format("esc-can-be-assigned-to-clear-selection-for-other-actions-it-cancels-key-recording", &[("action", tr("clear-selection"))]);
+            ui.label(RichText::new(hint).small().color(MUTED));
             ui.add_space(12.);
             ui.label(tr("shortcut-action"));
             let action_label = COMMANDS.iter().find(|command| command.0 == editor.action)

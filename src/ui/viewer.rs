@@ -106,13 +106,31 @@ const LARGE_UPLOAD_PIXELS: usize = 4_000_000;
 const HELD_PREFETCH: usize = 2;
 const THUMBNAIL_DECODE_SIDE: u32 = crate::core::library::THUMBNAIL_EDGE;
 const MAX_PENDING_STEPS: usize = i16::MAX as usize;
-const TOP_BAR_HEIGHT: f32 = 47.;
+const MOBILE_TOP_BAR_HEIGHT: f32 = 47.;
+const TITLE_BUTTON_WIDTH: f32 = 32.;
+#[cfg(any(windows, test))]
+const COMPACT_TOP_BAR_HEIGHT: f32 = 28.;
 const STATUS_BAR_HEIGHT: f32 = 45.;
 const THUMBNAIL_BAR_HEIGHT: f32 = 78.;
 const THUMBNAIL_WIDTH: f32 = 65.;
 const THUMBNAIL_HEIGHT: f32 = 57.;
 const THUMBNAIL_MARGIN: f32 = 12.;
 const BOTTOM_CHROME_HEIGHT: f32 = STATUS_BAR_HEIGHT + THUMBNAIL_BAR_HEIGHT;
+
+pub(super) fn top_bar_height(ctx: &egui::Context) -> f32 {
+    if crate::app::is_mobile() {
+        return MOBILE_TOP_BAR_HEIGHT;
+    }
+    #[cfg(target_os = "macos")]
+    return crate::platform::mac_open::traffic_light_layout(ctx).1;
+    #[cfg(windows)]
+    return COMPACT_TOP_BAR_HEIGHT / ctx.zoom_factor();
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        let _ = ctx;
+        TITLE_BUTTON_WIDTH + 8.
+    }
+}
 
 fn command_supported(id: &str) -> bool {
     if mobile_only(id) {
@@ -374,7 +392,6 @@ pub struct Viewer {
     thumbnail_viewport: ThumbnailViewport,
     thumbs: HashMap<PathBuf, egui::TextureHandle>,
     app_icon: egui::TextureHandle,
-    toolbar_icon: egui::TextureHandle,
     thumb_errors: HashSet<PathBuf>,
     failures: HashMap<PathBuf, String>,
     last_error: String,
@@ -409,7 +426,7 @@ pub struct Viewer {
     reveal_job: Option<std::sync::mpsc::Receiver<Result<(), String>>>,
     notices: Option<Vec<String>>,
     show_full_notices: bool,
-    hide_controls: bool,
+    controls_pinned: bool,
     controls_visible: bool,
     controls_hide_at: Option<f64>,
     held_key: Option<(Key, &'static str, f64)>,
@@ -427,6 +444,8 @@ pub struct Viewer {
     ios_access: ios_access::AccessUi,
     window_size_state: window_frame::WindowSizeState,
     fullscreen: bool,
+    #[cfg(target_os = "macos")]
+    native_fullscreen: bool,
     random: bool,
     slideshow: bool,
     slide_deadline: Option<f64>,
@@ -505,21 +524,15 @@ impl Viewer {
             style.spacing.interact_size = Vec2::splat(TOUCH_TARGET);
         }
         ctx.set_global_style(style);
-        let load_icon = |name, bytes: &[u8]| {
-            let icon = eframe::icon_data::from_png_bytes(bytes).expect("bundled Nabi icon");
-            ctx.load_texture(
-                name,
-                egui::ColorImage::from_rgba_unmultiplied(
-                    [icon.width as usize, icon.height as usize],
-                    &icon.rgba,
-                ),
-                egui::TextureOptions::LINEAR,
-            )
-        };
-        let app_icon = load_icon("nabi-app-icon", crate::app::APP_ICON_PNG);
-        let toolbar_icon = load_icon(
-            "nabi-toolbar-icon",
-            include_bytes!("../../assets/icons/nabi-toolbar.png"),
+        let icon =
+            eframe::icon_data::from_png_bytes(crate::app::APP_ICON_PNG).expect("bundled Nabi icon");
+        let app_icon = ctx.load_texture(
+            "nabi-app-icon",
+            egui::ColorImage::from_rgba_unmultiplied(
+                [icon.width as usize, icon.height as usize],
+                &icon.rgba,
+            ),
+            egui::TextureOptions::LINEAR,
         );
         let mut app = Self {
             reserved_regions: Vec::new(),
@@ -528,7 +541,6 @@ impl Viewer {
             cursor_idle: Default::default(),
             display_sleep: Default::default(),
             app_icon,
-            toolbar_icon,
             toast: None,
             media: Media::new(ctx.clone()),
             details: details::Details::new(ctx.clone()),
@@ -630,7 +642,7 @@ impl Viewer {
             reveal_job: None,
             notices: None,
             show_full_notices: false,
-            hide_controls: !crate::app::is_mobile(),
+            controls_pinned: true,
             controls_visible: false,
             controls_hide_at: Some(0.),
             held_key: None,
@@ -648,6 +660,8 @@ impl Viewer {
             ios_access: Default::default(),
             window_size_state: window_frame::WindowSizeState::default(),
             fullscreen: false,
+            #[cfg(target_os = "macos")]
+            native_fullscreen: false,
             random: false,
             slideshow: false,
             slide_deadline: None,
@@ -675,7 +689,7 @@ impl Viewer {
         }
         app.sync_disk_cache();
         if let Some(screen) = ctx.input(|input| input.viewport().inner_rect) {
-            app.update_fit_limit(screen, ctx.pixels_per_point());
+            app.update_fit_limit(app.image_canvas(screen, ctx), ctx.pixels_per_point());
         }
         #[cfg(all(target_os = "macos", not(test)))]
         if let Some(store) = &app.store {
@@ -877,6 +891,10 @@ impl eframe::App for Viewer {
     }
 
     fn on_exit(&mut self) {
+        #[cfg(all(target_os = "macos", not(test)))]
+        if self.fullscreen && !self.native_fullscreen {
+            crate::platform::mac_open::fullscreen(false, false);
+        }
         self.remember_page();
         self.archives.close();
         if let Err(error) = self.window_size_state.flush(self.store.as_ref()) {
@@ -926,8 +944,16 @@ impl eframe::App for Viewer {
             }
         }
         self.sync_native_shortcut_capture();
-        #[cfg(all(target_os = "macos", not(test)))]
+        #[cfg(target_os = "macos")]
         if let Some(viewport) = input.viewports.get_mut(&input.viewport_id) {
+            let native = viewport.fullscreen.unwrap_or(self.native_fullscreen);
+            // winit can clear its flag before AppKit restores the window.
+            #[cfg(not(test))]
+            let native = native || crate::platform::mac_open::native_fullscreen();
+            if native != self.native_fullscreen {
+                self.native_fullscreen = native;
+                self.fullscreen = native;
+            }
             viewport.fullscreen = Some(self.fullscreen);
         }
         self.popup_open_at_input = self.menu_open || ctx.any_popup_open();
@@ -980,7 +1006,10 @@ impl eframe::App for Viewer {
         if self.close_request_accepted {
             return;
         }
-        self.update_fit_limit(root.available_rect_before_wrap(), ctx.pixels_per_point());
+        self.update_fit_limit(
+            self.image_canvas(root.available_rect_before_wrap(), ctx),
+            ctx.pixels_per_point(),
+        );
         if let Some(display) = &mut self.render_state {
             display.configure();
         }
@@ -1008,7 +1037,7 @@ impl eframe::App for Viewer {
         #[cfg(all(target_os = "macos", not(test)))]
         crate::platform::mac_open::localize_menu();
         #[cfg(all(target_os = "macos", not(test)))]
-        if self.fullscreen {
+        if self.fullscreen && !self.native_fullscreen {
             self.fullscreen =
                 crate::platform::mac_open::fullscreen(true, self.settings.blackout_other_monitors);
         }
@@ -1090,21 +1119,18 @@ impl eframe::App for Viewer {
         if let Some(request) = crate::platform::mac_open::take() {
             match request {
                 crate::app::OpenRequest::Here(path) => self.open(path),
-                crate::app::OpenRequest::New(Some(path)) if self.can_reconnect_folder(&path) => {
+                crate::app::OpenRequest::New(path) if self.can_reconnect_folder(&path) => {
                     self.open_from_user(path);
                 }
                 crate::app::OpenRequest::New(path) => {
                     #[cfg(not(test))]
-                    if let Some(path) = path
-                        .as_ref()
-                        .filter(|path| crate::platform::mac_access::temporary(path))
-                    {
-                        self.open(path.clone());
+                    if crate::platform::mac_access::temporary(&path) {
+                        self.open(path);
                     } else {
-                        self.new_window(path.as_deref());
+                        self.new_window(Some(&path));
                     }
                     #[cfg(test)]
-                    self.new_window(path.as_deref());
+                    self.new_window(Some(&path));
                 }
             }
         }
@@ -1178,6 +1204,13 @@ impl eframe::App for Viewer {
         self.inspector.poll();
         self.animate(ctx);
         let chrome = self.controls_visible && !self.settings_open;
+        #[cfg(all(target_os = "macos", not(test)))]
+        if !crate::app::is_mobile() {
+            crate::platform::mac_open::update_traffic_lights(
+                ctx,
+                chrome || self.settings_open || self.overlay_open(),
+            );
+        }
         if self.settings_open {
             self.toast.take_if(|toast| !toast.keep_on_slideshow);
         }
@@ -1216,7 +1249,7 @@ impl eframe::App for Viewer {
             }
         }
         self.toast_overlay(ctx, chrome);
-        if !crate::app::is_mobile() {
+        if !cfg!(target_os = "macos") && !crate::app::is_mobile() {
             window_frame::resize(ctx);
         }
         self.queue_images();

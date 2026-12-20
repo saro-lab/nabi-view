@@ -86,7 +86,7 @@ impl Viewer {
                 "window-maximized"
             })
             .to_owned(),
-            "chrome" => toggle("pin-controls", !self.hide_controls),
+            "chrome" => toggle("pin-controls", self.controls_pinned),
             "metadata" => toggle("image-metadata", self.inspector.open),
             "remember" => toggle("remember-recent-items", self.settings.remember_recent),
             "select-all" | "check" | "check-prev" | "check-next"
@@ -113,7 +113,7 @@ impl Viewer {
         if self.folder_issue.is_none() {
             return;
         }
-        let bounds = self.chrome_layout(ctx.viewport_rect()).canvas;
+        let bounds = self.chrome_layout(ctx.viewport_rect(), ctx).canvas;
         let hidden = self.listing.is_some() || self.settings_open || self.overlay_open();
         let Some(issue) = &mut self.folder_issue else {
             return;
@@ -177,7 +177,7 @@ impl Viewer {
         if self.last_error.is_empty() {
             return;
         }
-        let layout = self.chrome_layout(ctx.viewport_rect());
+        let layout = self.chrome_layout(ctx.viewport_rect(), ctx);
         let bounds = layout.canvas;
         egui::Area::new(egui::Id::unique("notice"))
             .order(egui::Order::Foreground)
@@ -207,7 +207,7 @@ impl Viewer {
         ctx.request_repaint_after(toast.deadline - now);
         let screen = ctx.viewport_rect();
         let bounds = if chrome_visible {
-            self.chrome_layout(screen).canvas
+            self.chrome_layout(screen, ctx).canvas
         } else {
             self.unobstructed_rect(screen)
         };

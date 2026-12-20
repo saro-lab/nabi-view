@@ -8,8 +8,8 @@ pub(super) struct ChromeLayout {
 }
 
 impl ChromeLayout {
-    pub fn new(screen: Rect, native_toolbar: bool) -> Self {
-        let top = (screen.top() + TOP_BAR_HEIGHT).min(screen.bottom());
+    fn new(screen: Rect, native_toolbar: bool, top_height: f32) -> Self {
+        let top = (screen.top() + top_height).min(screen.bottom());
         let body = Rect::from_min_max(egui::pos2(screen.left(), top), screen.max);
         if crate::app::is_mobile() && screen.width() > screen.height() {
             let rail_width = THUMBNAIL_BAR_HEIGHT.min(body.width() / 3.);
@@ -45,8 +45,8 @@ impl ChromeLayout {
 }
 
 impl Viewer {
-    pub(super) fn chrome_layout(&self, screen: Rect) -> ChromeLayout {
-        let mut layout = ChromeLayout::new(screen, self.native_toolbar);
+    pub(super) fn chrome_layout(&self, screen: Rect, ctx: &egui::Context) -> ChromeLayout {
+        let mut layout = ChromeLayout::new(screen, self.native_toolbar, top_bar_height(ctx));
         if layout.side_rails {
             let third = screen.width() / 3.;
             let fit = |nominal: Rect, left: bool| {

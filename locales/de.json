@@ -119,7 +119,7 @@
   "shortcut-key": "Tastenkombination",
   "shortcut-action": "Aktion",
   "record-shortcut": "Tastenkombination erfassen",
-  "esc-can-be-assigned-to-close-window-for-other-actions-it-cancels-key-recording": "Esc kann „Fenster schließen“ zugewiesen werden. Bei anderen Aktionen bricht es die Erfassung ab.",
+  "esc-can-be-assigned-to-clear-selection-for-other-actions-it-cancels-key-recording": "Esc kann „{action}“ zugewiesen werden. Bei anderen Aktionen bricht es die Erfassung ab.",
   "save-shortcut": "Tastenkürzel speichern",
   "delete-shortcut": "Tastenkürzel löschen",
   "the-shortcut-list-changed-cancel-and-choose-the-row-again": "Die Liste der Tastenkürzel wurde geändert. Brechen Sie ab und wählen Sie die Zeile erneut aus.",

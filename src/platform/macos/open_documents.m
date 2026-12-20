@@ -2,17 +2,20 @@
 #import <Carbon/Carbon.h>
 
 extern void nabi_enqueue_open_document(const char *path);
-extern void nabi_reopen_application(void);
 extern void nabi_request_close_all(void);
 extern void nabi_request_about(void);
-extern void nabi_finished_launching(void);
+extern bool nabi_finished_launching(void);
 extern void nabi_stop_open_events(void);
 extern void nabi_access_capture_url(NSURL *url);
 
 @interface NabiOpenDocuments : NSObject
+@property(nonatomic) BOOL preview;
+@property(nonatomic) BOOL running;
 - (void)configureMenu;
 @end
 static NabiOpenDocuments *handler;
+static NSString *const viewerOrder = @"NabiViewerFocusOrder";
+static NSString *const restoreViewer = @"saro.nabi.view.restoreViewer";
 static BOOL shortcutCapture;
 static NSMapTable<NSMenuItem *, NSString *> *savedKeys;
 
@@ -67,12 +70,74 @@ void nabi_localize_menu(const char *about, const char *hide, const char *others,
         forEventClass:kCoreEventClass andEventID:kAEReopenApplication];
 }
 
+- (NSArray<NSRunningApplication *> *)recentViewers {
+    NSMutableArray *viewers = [NSMutableArray array];
+    NSURL *executable = NSRunningApplication.currentApplication.executableURL;
+    for (NSNumber *pid in [NSUserDefaults.standardUserDefaults arrayForKey:viewerOrder]) {
+        if (![pid isKindOfClass:NSNumber.class]) continue;
+        NSRunningApplication *app = [NSRunningApplication runningApplicationWithProcessIdentifier:pid.intValue];
+        if (app && !app.terminated && [app.executableURL isEqual:executable]) [viewers addObject:app];
+    }
+    return viewers;
+}
+
+- (void)rememberViewer:(NSWindow *)window {
+    if (!self.running || self.preview || !window.canBecomeMainWindow || [window isKindOfClass:NSPanel.class]) return;
+    NSRunningApplication *current = NSRunningApplication.currentApplication;
+    NSMutableArray *order = [NSMutableArray arrayWithObject:@(current.processIdentifier)];
+    for (NSRunningApplication *app in self.recentViewers) {
+        if (![app isEqual:current]) [order addObject:@(app.processIdentifier)];
+    }
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    if (![order isEqual:[defaults arrayForKey:viewerOrder]]) [defaults setObject:order forKey:viewerOrder];
+}
+
+- (void)windowBecameKey:(NSNotification *)notification {
+    [self rememberViewer:notification.object];
+}
+
+- (void)restoreWindow:(NSNotification *)notification {
+    if (!self.running) return;
+    for (NSWindow *window in NSApp.windows) {
+        if (!window.canBecomeMainWindow || [window isKindOfClass:NSPanel.class]) continue;
+        [NSApp unhide:nil];
+        if (window.miniaturized) [window deminiaturize:nil];
+        [NSApp.modalWindow ?: window.attachedSheet ?: window makeKeyAndOrderFront:nil];
+        break;
+    }
+}
+
+- (BOOL)activateOtherViewer {
+    if (self.preview) return NO;
+    NSRunningApplication *app = self.recentViewers.firstObject;
+    NSRunningApplication *current = NSRunningApplication.currentApplication;
+    if (!app || [app isEqual:current]) return NO;
+    if (@available(macOS 14.0, *)) {
+        [NSApp yieldActivationToApplication:app];
+        [app activateFromApplication:current options:0];
+    } else {
+        [app activateWithOptions:0];
+    }
+    if (app.terminated) return NO;
+    // Only the owning process can deminiaturize its NSWindow.
+    [NSDistributedNotificationCenter.defaultCenter postNotificationName:restoreViewer
+        object:@(app.processIdentifier).stringValue userInfo:nil deliverImmediately:YES];
+    return YES;
+}
+
 - (void)reopenApplication:(NSAppleEventDescriptor *)event reply:(NSAppleEventDescriptor *)reply {
-    nabi_reopen_application();
+    if (self.running && ![self activateOtherViewer]) [self restoreWindow:nil];
 }
 
 - (void)didFinishLaunching:(NSNotification *)notification {
-    nabi_finished_launching();
+    // Finder can supply documents via Apple events even when argv was empty.
+    if (nabi_finished_launching() && [notification.userInfo[NSApplicationLaunchIsDefaultLaunchKey] boolValue]
+        && [self activateOtherViewer]) {
+        [NSApp terminate:nil];
+        return;
+    }
+    self.running = YES;
+    [self rememberViewer:NSApp.keyWindow];
     [self configureMenu];
 }
 
@@ -95,6 +160,7 @@ void nabi_localize_menu(const char *about, const char *hide, const char *others,
 - (void)showAbout:(id)sender { nabi_request_about(); }
 
 - (void)willTerminate:(NSNotification *)notification {
+    self.running = NO;
     nabi_stop_open_events();
 }
 
@@ -132,9 +198,17 @@ bool nabi_launch_window(const char *bundle, const char *path) {
     }
 }
 
-void nabi_install_open_documents(void) {
+void nabi_install_open_documents(bool preview) {
     if (handler != nil) return;
     handler = [NabiOpenDocuments new];
+    handler.preview = preview;
+    if (!preview) {
+        [NSNotificationCenter.defaultCenter addObserver:handler selector:@selector(windowBecameKey:)
+            name:NSWindowDidBecomeKeyNotification object:nil];
+        [NSDistributedNotificationCenter.defaultCenter addObserver:handler selector:@selector(restoreWindow:)
+            name:restoreViewer object:@(NSRunningApplication.currentApplication.processIdentifier).stringValue
+            suspensionBehavior:NSNotificationSuspensionBehaviorDeliverImmediately];
+    }
     [[NSNotificationCenter defaultCenter]
         addObserver:handler selector:@selector(registerHandler:)
         name:NSApplicationWillFinishLaunchingNotification object:nil];

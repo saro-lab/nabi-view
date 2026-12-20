@@ -413,6 +413,19 @@ impl Settings {
             );
         }
         if let Some(rows) = &mut self.keyboard_shortcuts {
+            if let Some(index) = rows
+                .iter()
+                .position(|row| row.action == "close-window" && row.key == "Escape")
+            {
+                let mut escape = rows.remove(index);
+                escape.action = "clear-selection".into();
+                // Keep older default lists recognizable by the migrations below.
+                let at = rows
+                    .iter()
+                    .rposition(|row| matches!(row.action.as_str(), "check" | "select-all"))
+                    .map_or(index, |i| i + 1);
+                rows.insert(at, escape);
+            }
             if let Some(at) = rows.windows(3).position(|r| {
                 r[0].action == "open"
                     && r[0].key == "Primary+O"

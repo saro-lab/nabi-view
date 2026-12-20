@@ -219,7 +219,6 @@ fn desktop_double_click_keeps_its_mouse_assignment() {
         ..Default::default()
     });
     window.reveal_controls();
-    window.draw(Some(Key::H));
     window.wait_for("(1/5)");
     window.click(egui::pos2(540., 380.));
     window.click(egui::pos2(540., 380.));

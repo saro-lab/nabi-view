@@ -9,7 +9,8 @@ fn compact_bar_spacing(ui: &mut egui::Ui, width: f32) {
     }
 }
 
-fn title_label(ui: &mut egui::Ui, label: egui::Label, center_y: f32) -> egui::Response {
+fn title_label(ui: &mut egui::Ui, label: egui::Label) -> egui::Response {
+    let center = ui.max_rect().center();
     let (mut pos, galley, mut response) = label.truncate().layout_in_ui(ui);
     response.widget_info(|| {
         egui::WidgetInfo::labeled(egui::Role::Label, ui.is_enabled(), galley.text())
@@ -18,7 +19,10 @@ fn title_label(ui: &mut egui::Ui, label: egui::Label, center_y: f32) -> egui::Re
         response = response.on_hover_text(galley.text());
     }
     if galley.mesh_bounds.is_positive() {
-        pos.y = center_y - galley.mesh_bounds.center().y;
+        if galley.job.halign == egui::Align::Center {
+            pos.x = center.x;
+        }
+        pos.y = center.y - galley.mesh_bounds.center().y;
         let mut shape = egui::epaint::TextShape::new(pos, galley, INK);
         if response.has_focus() || response.highlighted() {
             shape.underline = egui::Stroke::new(1., INK);
@@ -44,33 +48,42 @@ pub(super) struct ToolbarCommand {
 }
 
 impl Viewer {
+    pub(super) fn fixed_controls(&self) -> bool {
+        if crate::app::is_mobile() {
+            !self.fullscreen
+        } else {
+            self.controls_pinned || self.inspector.open
+        }
+    }
+
     pub(super) fn update_controls(&mut self, ctx: &egui::Context) {
         if self.overlay_open() && overlay::compact(ctx) {
             self.controls_visible = false;
             self.controls_hide_at = Some(0.);
             return;
         }
-        if crate::app::is_mobile() {
-            self.controls_visible = !self.fullscreen;
+        let fixed = self.fixed_controls();
+        if fixed || crate::app::is_mobile() {
+            self.controls_visible = fixed;
             return;
         }
         let now = ctx.input(|i| i.time);
         let screen = ctx.viewport_rect();
-        if ctx.pointer_hover_pos().is_some_and(|p| {
+        let on_bar = ctx.pointer_hover_pos().is_some_and(|p| {
             screen.contains(p)
-                && (p.y <= screen.top() + TOP_BAR_HEIGHT
+                && (p.y <= screen.top() + top_bar_height(ctx)
                     || p.y >= screen.bottom() - BOTTOM_CHROME_HEIGHT)
-        }) || ctx.any_popup_open()
-            || self.menu_visible()
-            || self.zoom_input.is_some()
-        {
+        });
+        #[cfg(all(target_os = "macos", not(test)))]
+        let on_bar = on_bar || crate::platform::mac_open::over_traffic_lights();
+        if on_bar || ctx.any_popup_open() || self.menu_visible() || self.zoom_input.is_some() {
             self.controls_visible = true;
             self.controls_hide_at = None;
             return;
         }
         let hide_at = *self.controls_hide_at.get_or_insert(now + 0.05);
-        self.controls_visible = !self.hide_controls || now < hide_at;
-        if self.hide_controls && now < hide_at {
+        self.controls_visible = now < hide_at;
+        if self.controls_visible {
             ctx.request_repaint_after(std::time::Duration::from_secs_f64(hide_at - now));
         }
     }
@@ -90,6 +103,165 @@ impl Viewer {
         }
     }
 
+    fn title_drag(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, rect: Rect) {
+        if !self.fullscreen
+            && let Some(bar) = chrome_drag_target(ui, rect)
+        {
+            if bar.double_clicked() {
+                self.run("maximize", ctx);
+            } else if bar.dragged_by(egui::PointerButton::Primary) {
+                window_frame::drag(ctx, &bar);
+            }
+        }
+    }
+
+    fn title_caption(&mut self, ui: &mut egui::Ui, compact: bool) {
+        let filename = self
+            .files
+            .get(self.focus_index)
+            .and_then(|p| p.file_name())
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_else(|| tr("app-name").into());
+        #[cfg(target_os = "ios")]
+        let limited = self.ios_photos_limited();
+        #[cfg(not(target_os = "ios"))]
+        let limited = false;
+        let text = if limited {
+            tr("ios-photo-access-limited")
+        } else {
+            &filename
+        };
+        let counter = self.page_counter();
+        let caption = if crate::i18n::is_rtl() {
+            format!("\u{200f}\u{2066}{counter}\u{2069} \u{2068}{text}\u{2069}")
+        } else {
+            format!("{counter} {text}")
+        };
+        let sense = if limited {
+            egui::Sense::click()
+        } else {
+            egui::Sense::hover()
+        };
+        let mut caption = RichText::new(caption);
+        if compact {
+            caption = caption.size(12. / ui.ctx().zoom_factor());
+        }
+        let title = title_label(ui, egui::Label::new(caption).sense(sense));
+        #[cfg(target_os = "ios")]
+        if limited && title.clicked() {
+            self.show_ios_photo_access();
+        }
+        title.hover_text(&filename);
+    }
+
+    fn title_buttons(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, compact: bool) {
+        let button = if compact {
+            chrome_icons::compact_title_button
+        } else {
+            chrome_icons::standard_title_button
+        };
+        let (control, label, active, command) = if crate::app::is_mobile() {
+            (
+                "fullscreen",
+                "toggle-full-screen",
+                self.fullscreen,
+                "fullscreen",
+            )
+        } else {
+            ("pin", "pin-controls", self.fixed_controls(), "chrome")
+        };
+        if button(ui, control, label, active, &self.shortcut_text(command)).clicked() {
+            self.run(command, ctx);
+        }
+        let mut tools = ["open", "menu"];
+        if !compact && crate::i18n::is_rtl() {
+            tools.reverse();
+        }
+        for id in tools {
+            if id == "open" {
+                if button(ui, id, id, self.library.open, &self.shortcut_text(id)).clicked() {
+                    self.run(id, ctx);
+                }
+            } else if button(ui, id, id, self.menu_visible(), "").clicked() {
+                self.menu_open = !self.menu_visible();
+                self.release_held_input();
+                self.canvas_drag = None;
+            }
+        }
+    }
+
+    #[cfg(any(windows, test))]
+    pub(super) fn windows_title_bar(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, bar: Rect) {
+        let width = 40. / ctx.zoom_factor();
+        let buttons = [
+            ("minimize", "minimize"),
+            ("maximize", "maximize"),
+            ("close", "close-window"),
+        ];
+        let inset = -(buttons.len() as f32 * width);
+        self.centered_title_bar(ui, ctx, bar, inset);
+        let mut rect = Rect::from_min_size(
+            bar.right_top() + egui::vec2(inset, 0.),
+            egui::vec2(width, bar.height()),
+        );
+        for (name, command) in buttons {
+            if chrome_icons::window_button(ui, rect, name, &self.shortcut_text(command)).clicked() {
+                self.run(command, ctx);
+            }
+            rect = rect.translate(egui::vec2(width, 0.));
+        }
+    }
+
+    #[cfg(any(windows, target_os = "macos", test))]
+    fn centered_title_bar(
+        &mut self,
+        ui: &mut egui::Ui,
+        ctx: &egui::Context,
+        bar: Rect,
+        inset: f32,
+    ) {
+        ui.set_min_size(bar.size());
+        ui.painter().rect_filled(bar, 0., BAR);
+        let zoom = ctx.zoom_factor();
+        let edge = 5. / zoom;
+        let buttons = 3. * TITLE_BUTTON_WIDTH / zoom;
+        let (left, right, x, layout) = if inset < 0. {
+            (
+                edge + buttons,
+                -inset,
+                bar.left() + edge,
+                egui::Layout::right_to_left(egui::Align::Center),
+            )
+        } else {
+            (
+                inset,
+                edge + buttons,
+                bar.right() - edge - buttons,
+                egui::Layout::left_to_right(egui::Align::Center),
+            )
+        };
+        let mut drag = bar;
+        drag.min.x += left;
+        drag.max.x -= right;
+        if drag.is_positive() {
+            self.title_drag(ui, ctx, drag);
+        }
+        let title = bar.shrink2(egui::vec2(left.max(right) + 6. / zoom, 0.));
+        if title.width() >= 12. / zoom {
+            let mut caption = ui.new_child(
+                egui::UiBuilder::new()
+                    .max_rect(title)
+                    .layout(egui::Layout::top_down(egui::Align::Center).with_main_justify(true)),
+            );
+            caption.shrink_clip_rect(title);
+            self.title_caption(&mut caption, true);
+        }
+        let rect = Rect::from_min_size(egui::pos2(x, bar.top()), egui::vec2(buttons, bar.height()));
+        let mut controls = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(layout));
+        controls.spacing_mut().item_spacing.x = 0.;
+        self.title_buttons(&mut controls, ctx, true);
+    }
+
     pub(super) fn top(&mut self, ctx: &egui::Context) {
         let screen = ctx.viewport_rect();
         let mobile = crate::app::is_mobile();
@@ -97,7 +269,7 @@ impl Viewer {
             screen.min,
             egui::pos2(
                 screen.right(),
-                (screen.top() + TOP_BAR_HEIGHT).min(screen.bottom()),
+                (screen.top() + top_bar_height(ctx)).min(screen.bottom()),
             ),
         ));
         egui::Area::new(egui::Id::unique("tools"))
@@ -105,23 +277,26 @@ impl Viewer {
             .fixed_pos(screen.left_top())
             .movable(false)
             .show(ctx, |ui| {
-                if !mobile
-                    && !self.fullscreen
-                    && let Some(bar) = chrome_drag_target(
-                        ui,
-                        Rect::from_min_size(
-                            screen.left_top(),
-                            egui::vec2(screen.width(), TOP_BAR_HEIGHT),
-                        ),
-                    )
-                {
-                    if bar.double_clicked() {
-                        self.run("maximize", ctx);
-                    } else if bar.dragged_by(egui::PointerButton::Primary) {
-                        window_frame::drag(ctx, &bar);
-                    }
-                }
                 ui.style_mut().interaction.selectable_labels = false;
+                #[cfg(target_os = "macos")]
+                if !mobile {
+                    let (inset, _) = crate::platform::mac_open::traffic_light_layout(ctx);
+                    self.centered_title_bar(
+                        ui,
+                        ctx,
+                        screen,
+                        inset + inset.signum() * 8. / ctx.zoom_factor(),
+                    );
+                    return;
+                }
+                #[cfg(windows)]
+                if !mobile {
+                    self.windows_title_bar(ui, ctx, screen);
+                    return;
+                }
+                if !mobile {
+                    self.title_drag(ui, ctx, screen);
+                }
                 let rtl = crate::i18n::is_rtl();
                 let mut window_buttons = [("minimize", "minimize"), ("close", "close-window")];
                 if rtl {
@@ -130,23 +305,14 @@ impl Viewer {
                 let window_buttons = window_buttons
                     .into_iter()
                     .filter(|(_, id)| command_supported(id));
-                let outer_glyph = if rtl { 16. } else { 12. };
-                let trail = (14. - (chrome_icons::size(ui) - outer_glyph) / 2.).round() as i8;
-                let (lead, trail): (i8, i8) = if mobile { (14, 14) } else { (14, trail) };
-                let (left, right) = if rtl { (trail, lead) } else { (lead, trail) };
-                let margin = egui::Margin {
-                    left,
-                    right,
-                    top: 0,
-                    bottom: 0,
-                };
-                let inner = (screen.width() - f32::from(lead + trail)).max(0.);
+                let margin = if mobile { 14 } else { 11 };
+                let inner = (screen.width() - 2. * f32::from(margin)).max(0.);
                 egui::Frame::NONE
                     .fill(BAR)
-                    .inner_margin(margin)
+                    .inner_margin(egui::Margin::symmetric(margin, 0))
                     .show(ui, |ui| {
-                        ui.set_min_size(egui::vec2(inner, TOP_BAR_HEIGHT));
-                        ui.set_max_size(egui::vec2(inner, TOP_BAR_HEIGHT));
+                        ui.set_min_size(egui::vec2(inner, screen.height()));
+                        ui.set_max_size(egui::vec2(inner, screen.height()));
                         if mobile {
                             compact_bar_spacing(ui, screen.width());
                         }
@@ -154,73 +320,21 @@ impl Viewer {
                             ui.available_size(),
                             crate::ui::direction::flow(),
                             |ui| {
-                                if mobile {
-                                    self.mobile_home_button(ui);
-                                } else {
-                                    let (brand, _) = ui.allocate_exact_size(
-                                        egui::vec2(24., 24.),
-                                        egui::Sense::hover(),
-                                    );
-                                    ui.painter().image(
-                                        self.toolbar_icon.id(),
-                                        brand,
-                                        uv(),
-                                        Color32::WHITE,
-                                    );
-                                }
                                 let count = 3
                                     + usize::from(self.orientation_available())
                                     + window_buttons.clone().count();
                                 let buttons = count as f32
-                                    * (chrome_icons::size(ui) + ui.spacing().item_spacing.x);
+                                    * (chrome_icons::standard_title_size()
+                                        + ui.spacing().item_spacing.x);
                                 let title_width = (ui.available_width() - buttons).max(20.);
-                                let filename = self
-                                    .files
-                                    .get(self.focus_index)
-                                    .and_then(|p| p.file_name())
-                                    .map(|p| p.to_string_lossy().into_owned())
-                                    .unwrap_or_else(|| tr("app-name").into());
-                                #[cfg(target_os = "ios")]
-                                let limited = self.ios_photos_limited();
-                                #[cfg(not(target_os = "ios"))]
-                                let limited = false;
-                                let title = ui
-                                    .allocate_ui_with_layout(
-                                        egui::vec2(title_width, 32.),
-                                        crate::ui::direction::flow(),
-                                        |ui| {
-                                            ui.set_min_width(title_width);
-                                            ui.set_max_width(title_width);
-                                            let text = if limited {
-                                                tr("ios-photo-access-limited")
-                                            } else {
-                                                &filename
-                                            };
-                                            let counter = self.page_counter();
-                                            let caption = if rtl {
-                                                format!("\u{200f}\u{2066}{counter}\u{2069} \u{2068}{text}\u{2069}")
-                                            } else {
-                                                format!("{counter} {text}")
-                                            };
-                                            let sense = if limited {
-                                                egui::Sense::click()
-                                            } else {
-                                                egui::Sense::hover()
-                                            };
-                                            title_label(
-                                                ui,
-                                                egui::Label::new(caption).sense(sense),
-                                                ui.max_rect().center().y,
-                                            )
-                                        },
-                                    )
-                                    .inner;
-                                #[cfg(target_os = "ios")]
-                                if limited && title.clicked() {
-                                    self.show_ios_photo_access();
-                                }
-                                title.hover_text(&filename);
-
+                                ui.allocate_ui_with_layout(
+                                    egui::vec2(title_width, screen.height()),
+                                    crate::ui::direction::flow(),
+                                    |ui| {
+                                        ui.set_width(title_width);
+                                        self.title_caption(ui, false);
+                                    },
+                                );
                                 if self.orientation_available()
                                     && chrome_icons::button_with_shortcut(
                                         ui,
@@ -233,54 +347,9 @@ impl Viewer {
                                 {
                                     self.run("orientation", ctx);
                                 }
-                                let (control, label, active, command) = if mobile {
-                                    (
-                                        "fullscreen",
-                                        "toggle-full-screen",
-                                        self.fullscreen,
-                                        "fullscreen",
-                                    )
-                                } else {
-                                    ("pin", "pin-controls", !self.hide_controls, "chrome")
-                                };
-                                if chrome_icons::button_with_shortcut(
-                                    ui,
-                                    control,
-                                    label,
-                                    active,
-                                    &self.shortcut_text(command),
-                                )
-                                .clicked()
-                                {
-                                    self.run(command, ctx);
-                                }
-                                for id in if rtl {
-                                    ["menu", "open"]
-                                } else {
-                                    ["open", "menu"]
-                                } {
-                                    if id == "open" {
-                                        if chrome_icons::button_with_shortcut(
-                                            ui,
-                                            id,
-                                            id,
-                                            self.library.open,
-                                            &self.shortcut_text(id),
-                                        )
-                                        .clicked()
-                                        {
-                                            self.run(id, ctx);
-                                        }
-                                    } else if chrome_icons::button(ui, id, id, self.menu_visible())
-                                        .clicked()
-                                    {
-                                        self.menu_open = !self.menu_visible();
-                                        self.release_held_input();
-                                        self.canvas_drag = None;
-                                    }
-                                }
+                                self.title_buttons(ui, ctx, false);
                                 for (icon, command) in window_buttons {
-                                    if chrome_icons::button_with_shortcut(
+                                    if chrome_icons::standard_title_button(
                                         ui,
                                         icon,
                                         command,
@@ -381,7 +450,7 @@ impl Viewer {
 
     pub(super) fn bottom(&mut self, ctx: &egui::Context) {
         let screen = ctx.viewport_rect();
-        let layout = self.chrome_layout(screen);
+        let layout = self.chrome_layout(screen, ctx);
         if layout.side_rails {
             #[cfg(target_os = "ios")]
             if let Some(viewport) = self.mobile_viewport
@@ -808,7 +877,7 @@ impl Viewer {
         let mut paint = ThumbnailPaint::default();
         let (focus_start, focus_end) = self.focus_span();
         let focused_pages = focus_start..=focus_end;
-        let bounds = self.chrome_layout(ctx.viewport_rect());
+        let bounds = self.chrome_layout(ctx.viewport_rect(), ctx);
         if bounds.side_rails {
             self.side_thumbnails(ctx, bounds.thumbnails, &focused_pages, &mut paint);
         } else {

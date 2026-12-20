@@ -693,6 +693,7 @@ fn pending_navigation_keeps_the_last_painted_texture_and_geometry() {
         None,
         Err(String::new()),
     );
+    app.controls_pinned = false;
     app.files = vec!["1.png".into(), "2.png".into(), "3.png".into()];
     let texture = |name: &str| {
         ctx.load_texture(
@@ -747,7 +748,7 @@ fn pending_navigation_keeps_the_last_painted_texture_and_geometry() {
     for _ in 0..6 {
         assert_eq!(draw(&mut app), original);
     }
-    app.hide_controls = false;
+    app.controls_pinned = true;
     let pinned = draw(&mut app);
     assert_eq!(pinned[0].0, original[0].0);
     assert!(
@@ -755,7 +756,7 @@ fn pending_navigation_keeps_the_last_painted_texture_and_geometry() {
         "Pinning chrome distorted the retained image"
     );
     assert!(pinned[0].1.height() < original[0].1.height());
-    app.hide_controls = true;
+    app.controls_pinned = false;
     assert_eq!(draw(&mut app), original);
     app.focus(2);
     let stale = texture("superseded");
@@ -1025,7 +1026,13 @@ fn listed_keys_are_fixed_and_duplicates_are_rejected() {
     }]);
     assert!(validate_keys(&s).is_err());
     s.keyboard_shortcuts.as_mut().unwrap()[0].action = "close-window".into();
+    assert!(validate_keys(&s).is_err());
+    s.keyboard_shortcuts.as_mut().unwrap()[0].action = "close-all".into();
+    assert!(validate_keys(&s).is_err());
+    s.keyboard_shortcuts.as_mut().unwrap()[0].action = "clear-selection".into();
     assert!(validate_keys(&s).is_ok());
+    s.keyboard_shortcuts.as_mut().unwrap()[0].key = "Shift+Escape".into();
+    assert!(validate_keys(&s).is_err());
 }
 #[test]
 fn shortcut_rows_are_independent_and_reset_only_changes_shortcuts() {
@@ -1049,7 +1056,7 @@ fn shortcut_rows_are_independent_and_reset_only_changes_shortcuts() {
             key: "K".into(),
         },
         KeyboardShortcut {
-            action: "close-window".into(),
+            action: "clear-selection".into(),
             key: "Escape".into(),
         },
     ];
@@ -1083,7 +1090,8 @@ fn shortcut_rows_are_independent_and_reset_only_changes_shortcuts() {
     );
     assert!(app.settings.flip_horizontal && app.settings.spread);
     assert_eq!(app.bindings("next"), vec!["Right", "D"]);
-    assert!(app.bindings("close-window").contains(&"Escape".to_owned()));
+    assert_eq!(app.bindings("close-window"), vec!["Primary+W"]);
+    assert_eq!(app.bindings("clear-selection"), vec!["Escape"]);
     app.settings.rtl = true;
     assert_eq!(app.bindings("next"), vec!["Right", "D"]);
 }
@@ -1220,7 +1228,7 @@ fn folder_denial_has_one_localized_action_without_an_error_toast() {
     draw(&mut app);
     let labels = draw(&mut app);
     let top = app.folder_issue.as_ref().unwrap().notice_top.unwrap();
-    assert!(app.chrome_layout(screen).canvas.bottom() - top < 80.);
+    assert!(app.chrome_layout(screen, &ctx).canvas.bottom() - top < 80.);
     for key in ["photo-access-limited", "open-folder"] {
         assert_eq!(labels.iter().filter(|s| s.as_str() == tr(key)).count(), 1);
     }
@@ -1282,6 +1290,7 @@ fn idle_controls_repaint_only_to_finish_hiding() {
     use std::time::Duration;
 
     let (mut app, _) = bare_viewer();
+    app.controls_pinned = false;
     let ctx = egui::Context::default();
     let frame = |app: &mut Viewer, time, events| {
         let input = egui::RawInput {
@@ -1324,7 +1333,7 @@ fn mobile_side_rails_fit_around_window_edges_with_thumbnails_and_touch_inside() 
     app.checked.insert(photo.clone());
     let screen = Rect::from_min_size(egui::pos2(14., 32.), egui::vec2(744., 360.));
     crate::ui::mobile::set_preview(true);
-    let normal = app.chrome_layout(screen);
+    let normal = app.chrome_layout(screen, &ctx);
     let cut = |x0, x1| {
         Rect::from_min_max(
             egui::pos2(x0, screen.top()),
@@ -1336,7 +1345,7 @@ fn mobile_side_rails_fit_around_window_edges_with_thumbnails_and_touch_inside() 
             cut(screen.left(), screen.left() + left),
             cut(screen.right() - right, screen.right()),
         ];
-        let layout = app.chrome_layout(screen);
+        let layout = app.chrome_layout(screen, &ctx);
         assert_eq!(layout.thumbnails.left(), screen.left() + left);
         assert_eq!(layout.status.right(), screen.right() - right);
         assert_eq!(layout.thumbnails.width(), width);
@@ -1373,7 +1382,7 @@ fn mobile_side_rails_fit_around_window_edges_with_thumbnails_and_touch_inside() 
         assert!(outline.clip_rect.contains_rect(thumb.rect.expand(2.)));
     }
     app.reserved_regions = vec![cut(screen.center().x, screen.center().x)];
-    let hinge = app.chrome_layout(screen);
+    let hinge = app.chrome_layout(screen, &ctx);
     assert_eq!(hinge.thumbnails, normal.thumbnails);
     assert_eq!(hinge.status, normal.status);
     crate::ui::mobile::set_preview(false);
@@ -1381,17 +1390,17 @@ fn mobile_side_rails_fit_around_window_edges_with_thumbnails_and_touch_inside() 
 
 #[test]
 fn native_vertical_toolbar_reclaims_only_the_tool_strip() {
-    let (mut app, _) = bare_viewer();
+    let (mut app, ctx) = bare_viewer();
     crate::ui::mobile::set_preview(true);
     let safe = Rect::from_min_size(egui::pos2(20., 10.), egui::vec2(720., 360.));
-    let old = app.chrome_layout(safe);
+    let old = app.chrome_layout(safe, &ctx);
     app.native_toolbar = true;
-    let layout = app.chrome_layout(safe);
+    let layout = app.chrome_layout(safe, &ctx);
     assert_eq!(layout.thumbnails, old.thumbnails);
     assert_eq!(layout.canvas.right(), safe.right());
     assert_eq!(layout.status.width(), 0.);
     let portrait = Rect::from_min_size(safe.min, egui::vec2(360., 720.));
-    let layout = app.chrome_layout(portrait);
+    let layout = app.chrome_layout(portrait, &ctx);
     assert_eq!(layout.status.height(), 0.);
     assert_eq!(layout.thumbnails.bottom(), portrait.bottom());
     assert_eq!(layout.thumbnails.height(), THUMBNAIL_BAR_HEIGHT);
@@ -1462,7 +1471,198 @@ fn landscape_title_shows_large_spread_before_filename() {
         rect
     };
     let title = label("(9999–10000/10000) 9999.png");
-    assert!(title.bottom() <= TOP_BAR_HEIGHT);
+    assert!(title.bottom() <= MOBILE_TOP_BAR_HEIGHT);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn mac_title_centers_caption_and_mirrors_controls_by_native_button_position() {
+    let (mut app, ctx) = bare_viewer();
+    crate::platform::fonts::install(&ctx);
+    for language in [Language::English, Language::Arabic] {
+        crate::i18n::set_language(language);
+        for (width, inset, height, zoom) in [
+            (560., 132_f32, 28_f32, 1.),
+            (560., -132., 32., 1.25),
+            (1080., 72., 32., 2.),
+            (1080., -72., 28., 0.5),
+        ] {
+            ctx.options_mut(|o| o.zoom_factor = zoom);
+            ctx.data_mut(|data| {
+                data.insert_temp(egui::Id::unique("mac-traffic-lights"), (inset, height))
+            });
+            let screen = Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 540.) / zoom);
+            let long = width < 700.;
+            let filename = if long {
+                "صورة طويلة abc ".repeat(30)
+            } else {
+                "사진".to_owned()
+            };
+            app.files = vec![PathBuf::from(format!("{filename}.png"))];
+            let mut shapes = Vec::new();
+            for _ in 0..3 {
+                shapes = ctx
+                    .run_pass(
+                        egui::RawInput {
+                            screen_rect: Some(screen),
+                            ..Default::default()
+                        },
+                        |ctx| app.top(ctx),
+                    )
+                    .shapes;
+            }
+            let text = shapes
+                .iter()
+                .find_map(|shape| match &shape.shape {
+                    egui::Shape::Text(t) if t.galley.job.text.contains("(1/1)") => Some(t),
+                    _ => None,
+                })
+                .unwrap();
+            assert_eq!(text.galley.elided, long);
+            assert_eq!(text.galley.rows.len(), 1);
+            assert!((text.pos.x - screen.center().x).abs() < 1.);
+            let title = text.visual_bounding_rect();
+            assert!((title.center().y * zoom - height / 2.).abs() < 0.1);
+            assert!((app.chrome_layout(screen, &ctx).canvas.top() * zoom - height).abs() < 0.1);
+            assert!((text.galley.job.sections[0].format.font_id.size * zoom - 12.).abs() < 0.1);
+            let [pin, open, menu] = ["pin", "open", "menu"].map(|name| {
+                let rect = ctx
+                    .read_response(egui::Id::unique(("titlebar", name)))
+                    .unwrap()
+                    .rect;
+                assert!((rect.width() * zoom - 32.).abs() < 0.1);
+                assert!(rect.top().abs() < 0.1 && (rect.bottom() * zoom - height).abs() < 0.1);
+                rect
+            });
+            if inset > 0. {
+                assert!(title.left() * zoom > inset && title.right() < pin.left());
+                assert!((width - menu.right() * zoom - 5.).abs() < 0.1);
+                assert_eq!((pin.right(), open.right()), (open.left(), menu.left()));
+            } else {
+                assert!(title.right() * zoom < width + inset && title.left() > pin.right());
+                assert!((menu.left() * zoom - 5.).abs() < 0.1);
+                assert_eq!((pin.left(), open.left()), (open.right(), menu.right()));
+            }
+        }
+    }
+}
+
+#[test]
+fn windows_title_keeps_tools_left_and_window_buttons_right_in_both_languages() {
+    use egui::ViewportCommand::{Close, Maximized, Minimized};
+    let (mut app, ctx) = bare_viewer();
+    crate::platform::fonts::install(&ctx);
+    app.library.open = false;
+    app.files = vec![PathBuf::from(format!("{}.png", "긴 이름 صورة ".repeat(25)))];
+    for language in [Language::English, Language::Arabic] {
+        crate::i18n::set_language(language);
+        for width in [560., 1080.] {
+            let bar =
+                Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, COMPACT_TOP_BAR_HEIGHT));
+            let mut draw = |maximized, events| {
+                let mut input = egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(bar.min, egui::vec2(width, 540.))),
+                    events,
+                    ..Default::default()
+                };
+                input
+                    .viewports
+                    .get_mut(&input.viewport_id)
+                    .unwrap()
+                    .maximized = Some(maximized);
+                ctx.run_ui(input, |ui| app.windows_title_bar(ui, &ctx, bar))
+            };
+            draw(false, vec![]);
+            let output = draw(false, vec![]);
+            let title = output
+                .shapes
+                .iter()
+                .find_map(|shape| match &shape.shape {
+                    egui::Shape::Text(t) if t.galley.job.text.contains("(1/1)") => Some(t),
+                    _ => None,
+                })
+                .unwrap();
+            assert!(title.galley.elided);
+            assert_eq!(title.pos.x, bar.center().x);
+            let [menu, open, pin, minimize, maximize, close] =
+                ["menu", "open", "pin", "minimize", "maximize", "close"].map(|name| {
+                    let rect = ctx
+                        .read_response(egui::Id::unique(("titlebar", name)))
+                        .unwrap()
+                        .rect;
+                    assert!(bar.contains_rect(rect));
+                    assert_eq!(rect.y_range(), bar.y_range());
+                    rect
+                });
+            assert_eq!(menu.left(), 5.);
+            assert_eq!([menu, open, pin].map(|r| r.width()), [32.; 3]);
+            assert_eq!([minimize, maximize, close].map(|r| r.width()), [40.; 3]);
+            assert_eq!((menu.right(), open.right()), (open.left(), pin.left()));
+            let bounds = title.visual_bounding_rect();
+            assert!((bounds.center().y - bar.center().y).abs() <= 0.5);
+            assert!(
+                pin.right() < bounds.left() && bounds.right() < minimize.left(),
+                "pin {pin:?}, title {bounds:?}, minimize {minimize:?}"
+            );
+            assert_eq!(
+                (minimize.right(), maximize.right(), close.right()),
+                (maximize.left(), close.left(), width)
+            );
+            for (button, maximized, expected) in [
+                (minimize, false, Minimized(true)),
+                (maximize, false, Maximized(true)),
+                (maximize, true, Maximized(false)),
+                (close, false, Close),
+            ] {
+                let pos = button.center();
+                let press = |pressed| egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                };
+                draw(maximized, vec![egui::Event::PointerMoved(pos), press(true)]);
+                let output = draw(maximized, vec![press(false)]);
+                assert!(
+                    output.viewport_output[&egui::ViewportId::ROOT]
+                        .commands
+                        .contains(&expected)
+                );
+            }
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn mac_native_fullscreen_exits_through_the_system_and_preserves_pinning() {
+    use eframe::App;
+    let (mut app, ctx) = bare_viewer();
+    app.library.open = false;
+    let mut input = egui::RawInput::default();
+    input
+        .viewports
+        .get_mut(&input.viewport_id)
+        .unwrap()
+        .fullscreen = Some(true);
+    app.raw_input_hook(&ctx, &mut input);
+    assert!(app.native_fullscreen && app.fullscreen);
+    let output = ctx.run_pass(input, |ctx| app.run("fullscreen", ctx));
+    assert!(
+        output.viewport_output[&egui::ViewportId::ROOT]
+            .commands
+            .contains(&egui::ViewportCommand::Fullscreen(false))
+    );
+    assert!(app.fullscreen);
+    let mut input = egui::RawInput::default();
+    input
+        .viewports
+        .get_mut(&input.viewport_id)
+        .unwrap()
+        .fullscreen = Some(false);
+    app.raw_input_hook(&ctx, &mut input);
+    assert!(!app.native_fullscreen && !app.fullscreen);
+    assert!(app.fixed_controls());
 }
 
 #[test]
@@ -1504,7 +1704,7 @@ fn top_chrome_centers_visible_page_number_and_multilingual_filename() {
             }
             let center = center.expect("counter and filename should share one label");
             assert!(
-                (center - TOP_BAR_HEIGHT / 2.).abs() * scale <= 0.51,
+                (center - top_bar_height(&ctx) / 2.).abs() * scale <= 0.51,
                 "{filename} at {scale}x: title center {center}"
             );
         }

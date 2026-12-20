@@ -187,13 +187,11 @@ impl Viewer {
                 continue;
             }
             if let Some(editor) = self.shortcut_editor.as_mut().filter(|e| e.listening) {
-                if key == Key::Escape && editor.action != "close-window" {
-                    editor.listening = false;
-                } else {
+                if key != Key::Escape || validate_chord(&editor.action, &chord).is_ok() {
                     editor.key = chord;
-                    editor.listening = false;
                     editor.error.clear();
                 }
+                editor.listening = false;
                 ctx.input_mut(|i| i.consume_key(modifiers, key));
                 continue;
             }
@@ -206,7 +204,7 @@ impl Viewer {
                 ctx.input_mut(|i| i.consume_key(modifiers, key));
                 continue;
             }
-            if self.bindings("close-all").contains(&chord) {
+            if key != Key::Escape && self.bindings("close-all").contains(&chord) {
                 ctx.input_mut(|i| i.consume_key(modifiers, key));
                 if !self.shortcut_input_active() {
                     self.run("close-all", ctx);
@@ -225,46 +223,18 @@ impl Viewer {
                 self.release_held_input();
                 continue;
             }
-            if !self.shortcut_input_active() && self.command_available("clear-selection") {
-                let clear = key == Key::Escape
-                    && modifiers == egui::Modifiers::NONE
-                    && self.checked.len() >= 2;
-                let undo = !clear
-                    && (self.overlay_open() || self.settings_open)
-                    && self.bindings("undo-trash").contains(&chord)
-                    && self.undo_target().is_some_and(|i| {
-                        matches!(self.undo_history[i], checked_files::UndoEntry::Selection(_))
-                    });
-                if clear || undo {
-                    ctx.input_mut(|i| i.consume_key(modifiers, key));
-                    self.run(
-                        if clear {
-                            "clear-selection"
-                        } else {
-                            "undo-trash"
-                        },
-                        ctx,
-                    );
-                    continue;
-                }
-            }
             if key == Key::Escape {
-                let handled = if self.popup_open_at_input || ctx.any_popup_open() {
+                if self.popup_open_at_input || ctx.any_popup_open() {
                     egui::Popup::close_all(ctx);
                     self.menu_open = false;
-                    true
                 } else if self.menu_open {
                     self.menu_open = false;
-                    true
                 } else if self.random_prompt {
                     self.random_prompt = false;
-                    true
                 } else if self.library.clear_prompt {
                     self.library.clear_prompt = false;
-                    true
                 } else if self.library.open {
                     self.library.open = false;
-                    true
                 } else if self.settings_open {
                     if self.shortcut_editor.take().is_none()
                         && self.shortcut_search.take().is_none()
@@ -276,15 +246,27 @@ impl Viewer {
                             self.shortcut_filter.clear();
                         }
                     }
-                    true
-                } else {
-                    false
-                };
-                if handled {
-                    ctx.input_mut(|i| i.consume_key(modifiers, key));
-                    self.held_key = None;
-                    continue;
+                } else if !self.checked.is_empty()
+                    && self.command_available("clear-selection")
+                    && self.bindings("clear-selection").contains(&chord)
+                {
+                    self.run("clear-selection", ctx);
                 }
+                ctx.input_mut(|i| i.consume_key(modifiers, key));
+                self.held_key = None;
+                continue;
+            }
+            if !self.shortcut_input_active()
+                && (self.overlay_open() || self.settings_open)
+                && self.command_available("undo-trash")
+                && self.bindings("undo-trash").contains(&chord)
+                && self.undo_target().is_some_and(|i| {
+                    matches!(self.undo_history[i], checked_files::UndoEntry::Selection(_))
+                })
+            {
+                ctx.input_mut(|i| i.consume_key(modifiers, key));
+                self.run("undo-trash", ctx);
+                continue;
             }
             if self.library.open
                 && !self.settings_open

@@ -166,7 +166,7 @@ impl TestWindow {
                 if r.fill.a() > 0
                     && r.rect.top() <= 1.
                     && r.rect.width() >= self.screen_size.x - 2.
-                    && (46. ..=60.).contains(&r.rect.height()))
+                    && (r.rect.height() - super::viewer::top_bar_height(&self.ctx)).abs() <= 1.)
         })
     }
 
@@ -290,8 +290,7 @@ impl TestWindow {
         id != egui::TextureId::default()
             && !crate::ui::transparency::is_backdrop(&self.ctx, id)
             && self.ctx.tex_manager().read().meta(id).is_some_and(|meta| {
-                !matches!(meta.name.as_str(), "nabi-app-icon" | "nabi-toolbar-icon")
-                    && !meta.name.starts_with("library-thumbnail-")
+                meta.name != "nabi-app-icon" && !meta.name.starts_with("library-thumbnail-")
             })
     }
 

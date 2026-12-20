@@ -1017,6 +1017,50 @@ fn isolated(root: &Path) -> Store {
 }
 
 #[test]
+fn loading_and_importing_old_escape_bindings_preserve_other_shortcuts() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = isolated(dir.path());
+    fs::create_dir_all(store.settings.parent().unwrap()).unwrap();
+    let row = |action: &str, key: &str| KeyboardShortcut {
+        action: action.into(),
+        key: key.into(),
+    };
+    let mut old = Settings::default();
+    let rows = old.keyboard_shortcuts.as_mut().unwrap();
+    rows.retain(|row| row.key != "Escape");
+    let index = rows.iter().position(|r| r.key == "Primary+W").unwrap();
+    rows.insert(index + 1, row("close-window", "Escape"));
+    fs::write(&store.settings, serde_json::to_vec(&old).unwrap()).unwrap();
+    assert_eq!(store.load().unwrap(), Settings::default());
+
+    old.keyboard_shortcuts = Some(vec![
+        row("close-window", "Escape"),
+        row("close-window", "F9"),
+        row("clear-selection", "J"),
+    ]);
+    fs::write(&store.settings, serde_json::to_vec(&old).unwrap()).unwrap();
+    let imported = store.import(&store.settings).unwrap();
+    assert_eq!(
+        imported.keyboard_shortcuts,
+        Some(vec![
+            row("clear-selection", "Escape"),
+            row("close-window", "F9"),
+            row("clear-selection", "J"),
+        ])
+    );
+    store.replace_from_import(&imported).unwrap();
+    assert_eq!(store.load().unwrap(), imported);
+
+    old.keyboard_shortcuts = None;
+    old.shortcuts.insert("close-window".into(), "Escape".into());
+    fs::write(&store.settings, serde_json::to_vec(&old).unwrap()).unwrap();
+    assert_eq!(
+        store.load().unwrap().keyboard_shortcuts,
+        Some(vec![row("clear-selection", "Escape")])
+    );
+}
+
+#[test]
 fn legacy_shortcuts_migrate_only_registered_keys_without_filling_defaults() {
     let dir = tempfile::tempdir().unwrap();
     let store = isolated(dir.path());

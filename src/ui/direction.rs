@@ -44,3 +44,28 @@ pub fn horizontal<R>(
     );
     ui.allocate_ui_with_layout(size, flow(), content)
 }
+
+pub fn window_header(ui: &mut egui::Ui, content: impl FnOnce(&mut egui::Ui)) {
+    #[cfg(target_os = "macos")]
+    if !crate::app::is_mobile() && !ui.input(|i| i.viewport().fullscreen == Some(true)) {
+        let screen = ui.ctx().viewport_rect();
+        let mut rect = ui.available_rect_before_wrap();
+        let (inset, height) = crate::platform::mac_open::traffic_light_layout(ui.ctx());
+        if rect.top() < screen.top() + height {
+            if inset > 0. {
+                rect.min.x = rect.left().max(screen.left() + inset + 10.);
+            } else if inset < 0. {
+                rect.max.x = rect.right().min(screen.right() + inset - 10.);
+            }
+            ui.scope_builder(egui::UiBuilder::new().max_rect(rect), content);
+            return;
+        }
+    }
+    content(ui);
+}
+
+pub fn window_row(ui: &mut egui::Ui, content: impl FnOnce(&mut egui::Ui)) {
+    window_header(ui, |ui| {
+        horizontal(ui, content);
+    });
+}

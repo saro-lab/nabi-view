@@ -14,7 +14,6 @@ fn viewer(mouse: MouseSettings) -> TestWindow {
     let mut window = TestWindow::sample_with_settings(&english(mouse));
     window.reveal_controls();
     window.wait_for("(1/5)");
-    window.draw(Some(Key::H));
     window.pointer(540., 380.);
     window.time += 0.1;
     window.draw(None);
@@ -319,7 +318,7 @@ fn fitted_images_stay_centered_and_drag_the_window() {
             }));
             window.scale = scale;
             window.wait_for("");
-            if pinned {
+            if !pinned {
                 window.draw(Some(Key::H));
             }
             for reduced in [false, true] {
@@ -480,19 +479,26 @@ fn clicks_run_any_assigned_command_or_nothing() {
 }
 
 #[test]
-fn titlebar_double_click_toggles_maximize_and_minimize_button_handles_its_own_clicks() {
+fn titlebar_double_click_toggles_maximize_outside_window_buttons() {
     use egui::ViewportCommand::{Close, Fullscreen, Maximized, Minimized, StartDrag};
 
     let mut window = viewer(MouseSettings::default());
     let filename = window.label_position("(1/5) 01 Alpine Light.png");
-    let blank = egui::pos2(window.screen_size.x / 2., filename.y);
-    let minimize = window.titlebar_icon("minimize").rect.center();
+    let blank = egui::pos2(window.screen_size.x * 0.65, filename.y);
     for (position, maximized, clicks, expected) in [
         (blank, false, 1, vec![]),
         (blank, false, 2, vec![Maximized(true)]),
         (blank, true, 2, vec![Maximized(false)]),
         (filename, false, 2, vec![Maximized(true)]),
-        (minimize, false, 2, vec![Minimized(true), Minimized(true)]),
+        #[cfg(not(target_os = "macos"))]
+        (
+            window.titlebar_icon("minimize").rect.center(),
+            false,
+            2,
+            vec![Minimized(true), Minimized(true)],
+        ),
+        #[cfg(target_os = "macos")]
+        (egui::pos2(32., filename.y), false, 2, vec![]),
     ] {
         window.maximized = maximized;
         window.time += 1.;

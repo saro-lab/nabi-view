@@ -9,7 +9,14 @@ use std::{
 };
 
 unsafe extern "C" {
-    fn nabi_install_open_documents();
+    fn nabi_install_open_documents(preview: bool);
+    fn nabi_attach_window(view: *mut std::ffi::c_void);
+    #[cfg(not(test))]
+    fn nabi_native_fullscreen() -> bool;
+    #[cfg(not(test))]
+    fn nabi_update_traffic_lights(visible: bool, bar_height: *mut f32) -> f32;
+    #[cfg(not(test))]
+    fn nabi_over_traffic_lights() -> bool;
     #[cfg(not(test))]
     fn nabi_minimize_window();
     #[cfg(not(test))]
@@ -92,22 +99,21 @@ impl Requests {
                 self.pending.push_back(OpenRequest::Here(path));
             }
             Phase::Launching { .. } | Phase::Running => {
-                self.pending.push_back(OpenRequest::New(Some(path)));
+                self.pending.push_back(OpenRequest::New(path));
             }
             Phase::Terminating => {}
         }
     }
 
-    fn reopen(&mut self) {
-        if matches!(self.phase, Phase::Running) {
-            self.pending.push_back(OpenRequest::New(None));
-        }
-    }
-
-    fn finish_launch(&mut self) {
-        if matches!(self.phase, Phase::Launching { .. }) {
-            self.phase = Phase::Running;
-        }
+    fn finish_launch(&mut self) -> bool {
+        let Phase::Launching {
+            first_window_available,
+        } = self.phase
+        else {
+            return false;
+        };
+        self.phase = Phase::Running;
+        first_window_available
     }
 
     fn terminate(&mut self) {
@@ -128,14 +134,54 @@ impl Requests {
 static REQUESTS: Mutex<Requests> = Mutex::new(Requests::starting(false));
 static CONTEXT: OnceLock<egui::Context> = OnceLock::new();
 
-pub fn install(explicit_start: bool) {
+pub fn install(explicit_start: bool, preview: bool) {
     *REQUESTS.lock().expect("initialize open events") = Requests::starting(explicit_start);
-    unsafe { nabi_install_open_documents() };
+    unsafe { nabi_install_open_documents(preview) };
 }
 
-pub fn set_context(ctx: egui::Context) {
-    let _ = CONTEXT.set(ctx);
+pub fn set_context(cc: &eframe::CreationContext<'_>) {
+    use eframe::egui_wgpu::wgpu::rwh::{HasWindowHandle, RawWindowHandle};
+    let _ = CONTEXT.set(cc.egui_ctx.clone());
+    if let Ok(handle) = cc.window_handle()
+        && let RawWindowHandle::AppKit(handle) = handle.as_raw()
+    {
+        // AppKit keeps only a weak window reference beyond this borrow.
+        unsafe { nabi_attach_window(handle.ns_view.as_ptr()) };
+        #[cfg(not(test))]
+        if !crate::app::is_mobile() {
+            update_traffic_lights(&cc.egui_ctx, true);
+        }
+    }
     unsafe { nabi_configure_menu() };
+}
+
+#[cfg(not(test))]
+pub fn update_traffic_lights(ctx: &egui::Context, visible: bool) {
+    let mut height = 0.;
+    let inset = unsafe { nabi_update_traffic_lights(visible, &mut height) };
+    if inset != 0. {
+        ctx.data_mut(|data| {
+            data.insert_temp(egui::Id::unique("mac-traffic-lights"), (inset, height))
+        });
+    }
+}
+
+pub fn traffic_light_layout(ctx: &egui::Context) -> (f32, f32) {
+    let (inset, height) = ctx
+        .data(|data| data.get_temp::<(f32, f32)>(egui::Id::unique("mac-traffic-lights")))
+        .unwrap_or((72., 28.));
+    let zoom = ctx.zoom_factor();
+    (inset / zoom, height / zoom)
+}
+
+#[cfg(not(test))]
+pub fn over_traffic_lights() -> bool {
+    unsafe { nabi_over_traffic_lights() }
+}
+
+#[cfg(not(test))]
+pub fn native_fullscreen() -> bool {
+    unsafe { nabi_native_fullscreen() }
 }
 
 #[cfg(not(test))]
@@ -165,10 +211,10 @@ fn wake() {
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn nabi_finished_launching() {
-    if let Ok(mut requests) = REQUESTS.lock() {
-        requests.finish_launch();
-    }
+extern "C" fn nabi_finished_launching() -> bool {
+    REQUESTS
+        .lock()
+        .is_ok_and(|mut requests| requests.finish_launch())
 }
 
 #[unsafe(no_mangle)]
@@ -176,14 +222,6 @@ extern "C" fn nabi_stop_open_events() {
     if let Ok(mut requests) = REQUESTS.lock() {
         requests.terminate();
     }
-}
-
-#[unsafe(no_mangle)]
-extern "C" fn nabi_reopen_application() {
-    if let Ok(mut requests) = REQUESTS.lock() {
-        requests.reopen();
-    }
-    wake();
 }
 
 #[unsafe(no_mangle)]
@@ -208,9 +246,8 @@ mod tests {
         let mut requests = Requests::starting(false);
         requests.open("one.jpg".into());
         requests.open("two.jpg".into());
-        requests.finish_launch();
+        assert!(!requests.finish_launch());
         requests.open("three.jpg".into());
-        requests.reopen();
         assert_eq!(
             requests.take_initial().as_deref(),
             Some(Path::new("one.jpg"))
@@ -218,31 +255,38 @@ mod tests {
         assert_eq!(requests.take_initial(), None);
         for expected in ["two.jpg", "three.jpg"] {
             assert!(
-                matches!(requests.pending.pop_front(),Some(OpenRequest::New(Some(path))) if path == Path::new(expected))
+                matches!(requests.pending.pop_front(),Some(OpenRequest::New(path)) if path == Path::new(expected))
             );
         }
-        assert!(matches!(
-            requests.pending.pop_front(),
-            Some(OpenRequest::New(None))
-        ));
         assert!(requests.pending.is_empty());
+    }
+
+    #[test]
+    fn only_an_unclaimed_launch_can_reuse_an_existing_viewer() {
+        let mut requests = Requests::starting(false);
+        assert!(requests.finish_launch());
+        assert!(!requests.finish_launch());
+        assert!(requests.pending.is_empty());
+        requests.open("later.png".into());
+        assert!(matches!(
+            requests.pending.front(),
+            Some(OpenRequest::New(_))
+        ));
     }
 
     #[test]
     fn explicit_launch_and_quit_do_not_create_duplicate_windows() {
         let mut requests = Requests::starting(true);
-        requests.reopen();
         requests.open("another.png".into());
         assert_eq!(requests.take_initial(), None);
         assert_eq!(requests.pending.len(), 1);
         assert!(matches!(
             requests.pending.front(),
-            Some(OpenRequest::New(Some(_)))
+            Some(OpenRequest::New(_))
         ));
-        requests.finish_launch();
+        assert!(!requests.finish_launch());
         requests.terminate();
-        requests.finish_launch();
-        requests.reopen();
+        assert!(!requests.finish_launch());
         requests.open("late.jpg".into());
         assert!(requests.pending.is_empty());
     }

@@ -2,7 +2,7 @@ use super::*;
 use crate::i18n::tr;
 
 #[test]
-fn escape_clears_multiple_checks_and_undo_replaces_later_checks() {
+fn escape_clears_one_or_many_checks_and_never_closes_the_viewer() {
     let mut window = TestWindow::sample();
     window.reveal_controls();
     window.wait_for("(1/5)");
@@ -32,12 +32,43 @@ fn escape_clears_multiple_checks_and_undo_replaces_later_checks() {
     assert_eq!(checked_sample_pages(&window), [1, 2]);
     window.draw(Some(Key::Escape));
     window.draw(Some(Key::Space));
+    settle_checks(&mut window);
+    assert_eq!(checked_sample_pages(&window), [3]);
+    for _ in 0..2 {
+        window.draw(Some(Key::Escape));
+        assert!(
+            !window
+                .viewport_commands
+                .contains(&egui::ViewportCommand::Close)
+        );
+        settle_checks(&mut window);
+        assert!(checked_sample_pages(&window).is_empty());
+    }
+}
+
+#[test]
+fn escape_respects_a_reassigned_clear_selection_shortcut() {
+    let mut settings = crate::core::settings::Settings::default();
+    let rows = settings.keyboard_shortcuts.as_mut().unwrap();
+    rows.iter_mut()
+        .find(|row| row.action == "clear-selection")
+        .unwrap()
+        .key = "J".into();
+    let mut window = TestWindow::sample_with_settings(&settings);
+    window.reveal_controls();
+    window.wait_for("(1/5)");
+    shift_navigation(&mut window, Key::ArrowRight);
     window.draw(Some(Key::Escape));
     assert!(
-        window
+        !window
             .viewport_commands
             .contains(&egui::ViewportCommand::Close)
     );
+    settle_checks(&mut window);
+    assert_eq!(checked_sample_pages(&window), [1, 2]);
+    window.draw(Some(Key::J));
+    settle_checks(&mut window);
+    assert!(checked_sample_pages(&window).is_empty());
 }
 
 #[test]
@@ -231,7 +262,6 @@ fn random_mode_requires_confirmation_to_clear_checks_and_blocks_new_checks() {
     window.reveal_controls();
     window.wait_for("(1/5)");
     window.time += 0.25;
-    window.draw(Some(Key::H));
     window.draw(Some(Key::Space));
     window.click(window.titlebar_icon("random").rect.center());
     window.wait_for("Clear checks and enable random order?");

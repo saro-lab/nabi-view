@@ -735,7 +735,7 @@ impl Viewer {
         let library = &self.library;
         let modal = overlay::show(ctx, "library", self.fullscreen, |ui| {
             let side_by_side = ui.available_width() >= 2. * MIN_COLUMN_WIDTH + forms::GAP;
-            crate::ui::direction::horizontal(ui, |ui| {
+            crate::ui::direction::window_row(ui, |ui| {
                 ui.heading(tr("open"));
                 if compact {
                     ui.with_layout(crate::ui::direction::trailing(), |ui| {

@@ -119,7 +119,7 @@
   "shortcut-key": "Combinaison de touches",
   "shortcut-action": "Action du raccourci",
   "record-shortcut": "Enregistrer une combinaison",
-  "esc-can-be-assigned-to-close-window-for-other-actions-it-cancels-key-recording": "La touche Échap peut être associée à « Fermer la fenêtre ». Pour les autres actions, elle annule la saisie du raccourci.",
+  "esc-can-be-assigned-to-clear-selection-for-other-actions-it-cancels-key-recording": "La touche Échap peut être associée à « {action} ». Pour les autres actions, elle annule la saisie du raccourci.",
   "save-shortcut": "Enregistrer le raccourci",
   "delete-shortcut": "Supprimer le raccourci",
   "the-shortcut-list-changed-cancel-and-choose-the-row-again": "La liste a changé. Annulez et sélectionnez à nouveau la ligne.",
