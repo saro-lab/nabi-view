@@ -87,7 +87,10 @@ fn all_locales_render_settings_and_keep_their_saved_preference() {
             .expect("settings close button");
         assert!(window.ctx.viewport_rect().contains_rect(close.rect));
         let rtl = language.is_rtl();
-        assert_eq!(close.rect.center().x < window.screen_size.x / 2., rtl);
+        assert_eq!(
+            close.rect.center().x < window.screen_size.x / 2.,
+            if cfg!(windows) { !rtl } else { rtl }
+        );
         window.click(close.rect.center());
         for _ in 0..3 {
             window.draw(None);

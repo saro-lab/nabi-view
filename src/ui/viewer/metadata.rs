@@ -189,7 +189,7 @@ impl PageInspector {
             Ok(result) => result,
             Err(TryRecvError::Empty) => return,
             Err(TryRecvError::Disconnected) => {
-                Err("The metadata reader stopped unexpectedly.".into())
+                Err(crate::i18n::tr("metadata-reader-stopped").into())
             }
         };
         if job.generation == self.generation {

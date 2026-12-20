@@ -208,9 +208,7 @@ impl Viewer {
                 let result = self
                     .close_signal
                     .as_mut()
-                    .ok_or_else(|| {
-                        "App state is unavailable; cannot close other windows.".to_owned()
-                    })
+                    .ok_or_else(|| tr("close-windows-failed").to_owned())
                     .and_then(|signal| signal.broadcast());
                 match result {
                     Ok(()) => self.request_graceful_close(ctx),

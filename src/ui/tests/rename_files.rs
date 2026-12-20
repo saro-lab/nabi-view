@@ -171,7 +171,7 @@ fn korean_folder_preview_can_be_edited_even_when_an_intermediate_name_is_occupie
     window.draw(Some(Key::N));
     ready(&mut window);
     preview(&mut window);
-    window.wait_for("A name conflicts with another file");
+    window.wait_for(tr("rename-conflict"));
     window.label_position("임시사진_0001.png");
     window.click(window.label_position(tr("rename-replace-tab")));
     type_in(&mut window, "rename-from", "임시");
@@ -244,7 +244,7 @@ fn conflicting_preview_blocks_commit_and_escape_discards_it() {
     type_in(&mut window, "rename-from", "01 Alpine Light");
     type_in(&mut window, "rename-to", "02 Pelagic");
     preview(&mut window);
-    window.wait_for("A name conflicts with another file");
+    window.wait_for(tr("rename-conflict"));
     window.wait_for("02 Pelagic.png");
     assert_eq!(std::fs::read_dir(&source).unwrap().count(), 5);
     window.draw(Some(Key::Escape));

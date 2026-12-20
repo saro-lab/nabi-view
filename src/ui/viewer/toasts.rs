@@ -25,9 +25,9 @@ impl Viewer {
             crate::i18n::value_label(
                 "slide-interval",
                 &format!(
-                    "{:.1} {}",
+                    "{:.1}{}",
                     self.settings.slide_ms as f64 / 1000.,
-                    tr("seconds")
+                    crate::i18n::seconds_suffix()
                 ),
             ),
         );

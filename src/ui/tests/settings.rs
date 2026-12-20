@@ -158,20 +158,20 @@ fn shortcut_changes_render_the_current_value_in_toasts() {
     window.reveal_controls();
     window.wait_for("(1/5)");
     for (key, expected) in [
-        (Key::Period, "슬라이드 쇼 간격: 1.1 초"),
-        (Key::Comma, "슬라이드 쇼 간격: 1.0 초"),
+        (Key::Period, "슬라이드 쇼 간격: 1.1초"),
+        (Key::Comma, "슬라이드 쇼 간격: 1.0초"),
         (Key::T, "좌우 반전: 켜짐"),
         (Key::T, "좌우 반전: 꺼짐"),
         (Key::Y, "상하 반전: 켜짐"),
         (Key::Y, "상하 반전: 꺼짐"),
-        (Key::OpenBracket, "배치: 양면 (오른쪽에서 왼쪽)"),
-        (Key::CloseBracket, "배치: 양면 (왼쪽에서 오른쪽)"),
+        (Key::OpenBracket, "배치: 양면 보기(오른쪽에서 왼쪽으로)"),
+        (Key::CloseBracket, "배치: 양면 보기(왼쪽에서 오른쪽으로)"),
         (Key::P, "배치: 단면 보기"),
         (Key::Num1, "이미지 표시: 원본 크기(100%)"),
         (Key::Equals, "배율: 125%"),
         (Key::Num0, "이미지 표시: 이미지 전체 맞춤"),
-        (Key::Space, "체크한 이미지 수: 1"),
-        (Key::Space, "체크한 이미지 수: 0"),
+        (Key::Space, "선택한 이미지 수: 1"),
+        (Key::Space, "선택한 이미지 수: 0"),
         (Key::Q, "슬라이드 쇼: 켜짐"),
         (Key::Q, "슬라이드 쇼: 꺼짐"),
         (Key::I, "이미지 정보: 켜짐"),
@@ -1550,12 +1550,49 @@ fn settings_replaces_viewer_and_close_returns_without_exiting() {
         .ctx
         .read_response(egui::Id::unique(("titlebar", "settings-close")))
         .expect("Missing settings close icon");
+    #[cfg(not(any(windows, target_os = "macos")))]
     assert_eq!(close.rect.size(), egui::vec2(36., 36.));
     window.click(close.rect.center());
     let text = window.draw(None).0;
     assert!(!text.contains(crate::i18n::test_tr("Language")));
     window.reveal_controls();
     assert!(window.titlebar_visible());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn settings_title_and_close_align_with_mac_window_buttons() {
+    let mut window = TestWindow::open(None);
+    window.draw(Some(Key::Escape));
+    window.reveal_controls();
+    window.open_settings();
+    for (width, inset, height, zoom) in [
+        (560., 72_f32, 28_f32, 1.),
+        (560., -132., 32., 1.25),
+        (1080., 88., 32., 2.),
+        (1080., -72., 28., 0.5),
+    ] {
+        window.ctx.options_mut(|o| o.zoom_factor = zoom);
+        window.screen_size = egui::vec2(width, 760.) / zoom;
+        window.ctx.data_mut(|data| {
+            data.insert_temp(egui::Id::unique("mac-traffic-lights"), (inset, height));
+        });
+        for _ in 0..3 {
+            window.draw(None);
+        }
+        let title = window.label_position(crate::i18n::tr("settings")) * zoom;
+        let close = window
+            .ctx
+            .read_response(egui::Id::unique(("titlebar", "settings-close")))
+            .unwrap()
+            .rect;
+        assert!((title.x - width / 2.).abs() < 1.);
+        assert!((title.y - height / 2.).abs() < 0.1);
+        assert!((close.width() * zoom - 32.).abs() < 0.1);
+        assert!(close.top().abs() < 0.1 && (close.bottom() * zoom - height).abs() < 0.1);
+        assert!(close.right() * zoom < width + inset.min(0.));
+        assert!(window.label_position(crate::i18n::tr("general")).y * zoom > height);
+    }
 }
 
 #[test]
@@ -1590,6 +1627,65 @@ fn settings_blank_space_moves_window_but_controls_do_not() {
     window.click(window.label_position(crate::i18n::test_tr("Connections")));
     window.draw(None);
     assert!(window.drag_pointer(egui::pos2(950., 690.), egui::vec2(-30., 0.)));
+}
+
+#[test]
+fn settings_scrollbar_clears_controls_and_drags_only_the_content() {
+    use crate::i18n::{Language, tr};
+
+    for width in [1080., 390.] {
+        for language in [Language::Korean, Language::Arabic] {
+            let mut window = TestWindow::open_with_settings(
+                None,
+                &crate::core::settings::Settings {
+                    language,
+                    ..Default::default()
+                },
+            );
+            window.draw(Some(Key::Escape));
+            window.open_settings();
+            window.screen_size = egui::vec2(width, 540.);
+            for _ in 0..4 {
+                window.draw(None);
+            }
+            let content = window
+                .paint
+                .iter()
+                .find_map(|shape| match &shape.shape {
+                    Shape::Text(t) if t.galley.job.text == tr("language") => Some(shape.clip_rect),
+                    _ => None,
+                })
+                .expect("Missing settings content");
+            let bar_width = window.ctx.global_style().spacing.scroll.bar_width;
+            let bar = window
+                .paint
+                .iter()
+                .find_map(|shape| match &shape.shape {
+                    Shape::Rect(r)
+                        if r.rect.width() <= bar_width
+                            && (r.rect.height() - content.height()).abs() < 1. =>
+                    {
+                        Some(r.rect)
+                    }
+                    _ => None,
+                })
+                .expect("Missing settings scrollbar");
+            let edge = if width > 600. && crate::i18n::is_rtl() {
+                width - 12. - 172.
+            } else {
+                width
+            };
+            assert!((edge - bar.right() - 6.).abs() < 1., "{bar:?} / {edge}");
+            assert!(
+                content.right() + bar_width < bar.right(),
+                "{content:?} / {bar:?}"
+            );
+            let start = bar.center_top() + egui::vec2(0., 15.);
+            let before = window.label_position(tr("sort-images")).y;
+            assert!(!window.drag_pointer(start, egui::vec2(0., 12.)));
+            assert!(window.label_position(tr("sort-images")).y < before);
+        }
+    }
 }
 
 #[test]

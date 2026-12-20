@@ -1223,7 +1223,7 @@ impl Viewer {
             .and_then(|selection| selection.source())
             .is_none()
         {
-            self.last_error = "This provider did not grant lasting access. Select the source again to bookmark it.".into();
+            self.last_error = tr("bookmark-reselect").into();
             return;
         }
         let Some(file) = self.files.get(self.focus_index).cloned() else {
@@ -1234,7 +1234,7 @@ impl Viewer {
             return;
         };
         let Some(store) = &self.store else {
-            self.last_error = "App state is unavailable; cannot save bookmarks.".into();
+            self.last_error = tr("bookmark-save-failed").into();
             return;
         };
         let existing = match store.bookmark_title(&folder) {

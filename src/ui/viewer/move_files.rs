@@ -119,7 +119,10 @@ impl Viewer {
         }
         let modal = overlay::show(ctx, "move-images", self.fullscreen, |ui| {
             close = overlay::header(ui, "move-images", "move-close");
-            ui.label(tr("move-image-count").replace("{count}", &dialog.paths.len().to_string()));
+            ui.label(crate::i18n::format(
+                "move-image-count",
+                &[("count", &dialog.paths.len().to_string())],
+            ));
             ui.add_space(forms::GAP);
             ui.add_enabled_ui(!busy, |ui| {
                 ui.allocate_ui_with_layout(

@@ -1633,6 +1633,95 @@ fn windows_title_keeps_tools_left_and_window_buttons_right_in_both_languages() {
     }
 }
 
+#[test]
+fn windows_settings_centers_title_and_separates_back_from_window_controls() {
+    use egui::ViewportCommand::{Close, Maximized, Minimized};
+    use egui::emath::GuiRounding as _;
+
+    let (mut app, ctx) = bare_viewer();
+    crate::platform::fonts::install(&ctx);
+    app.library.open = false;
+    for (language, width, zoom) in [
+        (Language::Korean, 1080., 1.),
+        (Language::English, 560., 1.25),
+        (Language::Arabic, 560., 2.),
+    ] {
+        let rtl = language.is_rtl();
+        crate::i18n::set_language(language);
+        ctx.options_mut(|o| o.zoom_factor = zoom);
+        let bar = Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::vec2(width, COMPACT_TOP_BAR_HEIGHT) / zoom,
+        );
+        app.settings_open = true;
+        let mut draw = |events| {
+            ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(bar.with_max_y(540. / zoom)),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    forms::style(ui);
+                    app.windows_title_bar(ui, &ctx, bar);
+                },
+            )
+        };
+        draw(vec![]);
+        let output = draw(vec![]);
+        let title = output
+            .shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.galley.job.text == tr("settings") => Some(t),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(title.pos.x, bar.center().x);
+        let bounds = title.visual_bounding_rect();
+        assert!((bounds.center().y - bar.center().y).abs() < 0.1);
+        let [back, min, max, close] =
+            ["settings-close", "minimize", "maximize", "close"].map(|name| {
+                let r = ctx
+                    .read_response(egui::Id::unique(("titlebar", name)))
+                    .unwrap()
+                    .rect;
+                assert!(bar.round_ui().contains_rect(r.round_ui()));
+                assert_eq!(r.round_ui().y_range(), bar.round_ui().y_range());
+                r
+            });
+        assert!((back.width() * zoom - 32.).abs() < 0.1);
+        assert!((min.left() * zoom - (width - 120.)).abs() < 0.1);
+        assert_eq!(
+            (min.right(), max.right(), close.right()),
+            (max.left(), close.left(), bar.right())
+        );
+        assert!(back.right() < min.left() && bounds.right() < min.left());
+        assert!(if rtl {
+            bounds.right() < back.left()
+        } else {
+            back.right() < bounds.left()
+        });
+        let mut click = |pos| {
+            let press = |pressed| egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            };
+            draw(vec![egui::Event::PointerMoved(pos), press(true)]);
+            draw(vec![press(false)]).viewport_output[&egui::ViewportId::ROOT]
+                .commands
+                .clone()
+        };
+        assert!(click(min.center()).contains(&Minimized(true)));
+        assert!(click(max.center()).contains(&Maximized(true)));
+        assert!(click(close.center()).contains(&Close));
+        assert!(!click(back.center()).contains(&Close));
+        assert!(!app.settings_open);
+    }
+}
+
 #[cfg(target_os = "macos")]
 #[test]
 fn mac_native_fullscreen_exits_through_the_system_and_preserves_pinning() {

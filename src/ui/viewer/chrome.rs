@@ -32,6 +32,58 @@ fn title_label(ui: &mut egui::Ui, label: egui::Label) -> egui::Response {
     response
 }
 
+#[cfg(any(windows, target_os = "macos", test))]
+fn centered_caption(ui: &mut egui::Ui, bar: Rect, inset: f32) -> Option<egui::Ui> {
+    let zoom = ui.ctx().zoom_factor();
+    let title = bar.shrink2(egui::vec2(inset + 6. / zoom, 0.));
+    if title.width() < 12. / zoom {
+        return None;
+    }
+    let mut caption = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(title)
+            .layout(egui::Layout::top_down(egui::Align::Center).with_main_justify(true)),
+    );
+    caption.shrink_clip_rect(title);
+    Some(caption)
+}
+
+#[cfg(any(windows, target_os = "macos", test))]
+pub(super) fn settings_title_bar(
+    ui: &mut egui::Ui,
+    bar: Rect,
+    inset: f32,
+    icon: &str,
+    layout: egui::Layout,
+) -> bool {
+    let zoom = ui.ctx().zoom_factor();
+    ui.add_space(bar.height());
+    ui.painter().hline(
+        bar.x_range(),
+        bar.bottom(),
+        ui.visuals().widgets.noninteractive.bg_stroke,
+    );
+
+    let mut actions = bar.shrink2(egui::vec2(5. / zoom, 0.));
+    if inset > 0. {
+        actions.min.x = bar.left() + inset + 8. / zoom;
+    } else {
+        actions.max.x = bar.right() + inset - 8. / zoom;
+    }
+    let mut controls = ui.new_child(egui::UiBuilder::new().max_rect(actions).layout(layout));
+    let close =
+        chrome_icons::compact_title_button(&mut controls, icon, "back-to-viewer", false, "");
+    let margin = (close.rect.right() - bar.left()).min(bar.right() - close.rect.left());
+    if let Some(mut caption) = centered_caption(ui, bar, inset.abs().max(margin)) {
+        let title = RichText::new(tr("settings")).size(12. / zoom);
+        title_label(
+            &mut caption,
+            egui::Label::new(title).sense(egui::Sense::hover()),
+        );
+    }
+    close.clicked()
+}
+
 #[derive(Default)]
 struct ThumbnailPaint {
     missing: Option<PathBuf>,
@@ -199,7 +251,17 @@ impl Viewer {
             ("close", "close-window"),
         ];
         let inset = -(buttons.len() as f32 * width);
-        self.centered_title_bar(ui, ctx, bar, inset);
+        if self.settings_open {
+            self.settings_open = !settings_title_bar(
+                ui,
+                bar,
+                inset,
+                "settings-back",
+                crate::ui::direction::flow(),
+            );
+        } else {
+            self.centered_title_bar(ui, ctx, bar, inset);
+        }
         let mut rect = Rect::from_min_size(
             bar.right_top() + egui::vec2(inset, 0.),
             egui::vec2(width, bar.height()),
@@ -246,14 +308,7 @@ impl Viewer {
         if drag.is_positive() {
             self.title_drag(ui, ctx, drag);
         }
-        let title = bar.shrink2(egui::vec2(left.max(right) + 6. / zoom, 0.));
-        if title.width() >= 12. / zoom {
-            let mut caption = ui.new_child(
-                egui::UiBuilder::new()
-                    .max_rect(title)
-                    .layout(egui::Layout::top_down(egui::Align::Center).with_main_justify(true)),
-            );
-            caption.shrink_clip_rect(title);
+        if let Some(mut caption) = centered_caption(ui, bar, left.max(right)) {
             self.title_caption(&mut caption, true);
         }
         let rect = Rect::from_min_size(egui::pos2(x, bar.top()), egui::vec2(buttons, bar.height()));

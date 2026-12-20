@@ -1101,7 +1101,7 @@ impl eframe::App for Viewer {
                 None => {}
             }
             if crate::platform::mobile::take_export_failed() {
-                self.last_error = "Could not save the settings file.".into();
+                self.last_error = tr("settings-save-failed").into();
             }
             self.mobile_windowed = crate::platform::mobile::windowed();
             crate::platform::mobile::sync_display(&self.settings.orientation, self.fullscreen);

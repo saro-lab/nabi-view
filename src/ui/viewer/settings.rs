@@ -84,6 +84,39 @@ struct DiskCacheStatus {
 }
 
 impl Viewer {
+    fn settings_header(&mut self, ui: &mut egui::Ui) {
+        #[cfg(target_os = "macos")]
+        if !crate::app::is_mobile() {
+            let screen = ui.ctx().viewport_rect();
+            let (inset, height) = crate::platform::mac_open::traffic_light_layout(ui.ctx());
+            self.settings_open = !chrome::settings_title_bar(
+                ui,
+                screen.with_max_y(screen.top() + height),
+                inset,
+                "settings-close",
+                crate::ui::direction::trailing(),
+            );
+            return;
+        }
+        #[cfg(windows)]
+        if !crate::app::is_mobile() {
+            let ctx = ui.ctx().clone();
+            let screen = ctx.viewport_rect();
+            let bar = screen.with_max_y(screen.top() + top_bar_height(&ctx));
+            self.windows_title_bar(ui, &ctx, bar);
+            return;
+        }
+        crate::ui::direction::window_row(ui, |ui| {
+            chrome_icons::heading(ui, "settings", RichText::new(tr("settings")));
+            ui.with_layout(crate::ui::direction::trailing(), |ui| {
+                if forms::icon(ui, "settings-close", "back-to-viewer").clicked() {
+                    self.settings_open = false;
+                }
+            });
+        });
+        ui.separator();
+    }
+
     pub(super) fn settings_window(&mut self, ctx: &egui::Context) {
         if !self.settings_open {
             self.reset_prompt = None;
@@ -95,14 +128,25 @@ impl Viewer {
         if mobile && hidden_on_mobile(section) {
             section = GENERAL_SECTION;
         }
-        let mut open = true;
         egui::Area::new(egui::Id::unique("settings-screen"))
             .order(egui::Order::Foreground)
             .fixed_pos(ctx.viewport_rect().min)
             .movable(false)
             .show(ctx, |ui| {
-                if !self.fullscreen && !mobile {
-                    chrome_drag(ui, ctx.viewport_rect());
+                if !self.fullscreen
+                    && !mobile
+                    && let Some(drag) = chrome_drag_target(ui, ctx.viewport_rect())
+                {
+                    if cfg!(windows)
+                        && drag.double_clicked()
+                        && drag
+                            .interact_pointer_pos()
+                            .is_some_and(|p| p.y < ctx.viewport_rect().top() + top_bar_height(ctx))
+                    {
+                        self.run("maximize", ctx);
+                    } else {
+                        window_frame::drag(ctx, &drag);
+                    }
                 }
                 egui::Frame::NONE
                     .fill(overlay::background())
@@ -112,15 +156,7 @@ impl Viewer {
                         ui.spacing_mut().icon_spacing += 4.;
                         ui.set_min_size(ctx.viewport_rect().size() - egui::vec2(24., 24.));
                         ui.set_max_size(ctx.viewport_rect().size() - egui::vec2(24., 24.));
-                        crate::ui::direction::window_row(ui, |ui| {
-                            chrome_icons::heading(ui, "settings", RichText::new(tr("settings")));
-                            ui.with_layout(crate::ui::direction::trailing(), |ui| {
-                                if forms::icon(ui, "settings-close", "back-to-viewer").clicked() {
-                                    open = false;
-                                }
-                            });
-                        });
-                        ui.separator();
+                        self.settings_header(ui);
                         if compact {
                             egui::ComboBox::from_id_salt("mobile-settings-category")
                                 .width(ui.available_width())
@@ -156,10 +192,9 @@ impl Viewer {
                             body.min,
                             egui::pos2(body.left() + sidebar_width, body.bottom()),
                         );
-                        let content =
-                            Rect::from_min_max(egui::pos2(sidebar.right(), body.top()), body.max);
+                        let content = body.with_min_x(sidebar.right());
                         let sidebar = crate::ui::direction::mirror(sidebar, body);
-                        let content = crate::ui::direction::mirror(content, body);
+                        let mut content = crate::ui::direction::mirror(content, body);
                         if !compact {
                             ui.painter().rect_filled(sidebar, 0., Color32::TRANSPARENT);
                             ui.painter().line_segment(
@@ -208,17 +243,27 @@ impl Viewer {
                                     }
                                 });
                         }
+                        if compact || !crate::i18n::is_rtl() {
+                            content.max.x = ctx.viewport_rect().right();
+                        }
+                        content.max.x -= 6.;
+                        let padding = if compact {
+                            egui::Margin::symmetric(0, 8)
+                        } else {
+                            egui::Margin {
+                                left: 22,
+                                ..egui::Margin::symmetric(0, 16)
+                            }
+                        };
                         let mut content_ui = ui.new_child(
                             egui::UiBuilder::new()
                                 .id_salt("settings-details")
-                                .max_rect(content.shrink2(if compact {
-                                    egui::vec2(0., 8.)
-                                } else {
-                                    egui::vec2(22., 16.)
-                                }))
+                                .max_rect(content - padding)
                                 .layout(crate::ui::direction::vertical()),
                         );
                         content_ui.set_clip_rect(content.intersect(ui.clip_rect()));
+                        let scroll = &mut content_ui.spacing_mut().scroll;
+                        scroll.floating_allocated_width = scroll.bar_width + forms::GAP;
                         let ui = &mut content_ui;
                         if section == ABOUT_SECTION {
                             self.about_settings(ui);
@@ -245,8 +290,7 @@ impl Viewer {
                     });
             });
         self.settings_section = section;
-        self.settings_open = open;
-        if !open {
+        if !self.settings_open {
             self.close_shortcut_editing();
             self.reset_prompt = None;
         }
@@ -604,7 +648,8 @@ impl Viewer {
                     egui::DragValue::new(&mut seconds)
                         .range(f64::from(min) / 1000.0..=f64::from(max) / 1000.)
                         .speed(f64::from(step) / 1000.)
-                        .fixed_decimals(1),
+                        .fixed_decimals(1)
+                        .suffix(crate::i18n::seconds_suffix()),
                 )
                 .changed()
                 {

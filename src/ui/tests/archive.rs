@@ -218,13 +218,15 @@ fn apple_reports_unsupported_encrypted_archive_without_prompting() {
         include_bytes!("../../core/archive/fixtures/zipcrypto.zip"),
     )
     .unwrap();
-    let mut window = TestWindow::open(Some(archive));
-    window.draw(None);
-    let message = if crate::i18n::current() == crate::i18n::Language::Korean {
-        "macOS와 iOS에서는 암호가 설정된 압축 파일을 열 수 없습니다."
-    } else {
-        "Password-protected archives are not supported"
-    };
-    let text = wait_for_text(&mut window, message);
-    assert!(!text.contains(tr("archive-password")));
+    use crate::i18n::Language;
+    for language in [Language::Korean, Language::English, Language::Japanese] {
+        let settings = crate::core::settings::Settings {
+            language,
+            ..Default::default()
+        };
+        let mut window = TestWindow::open_with_settings(Some(archive.clone()), &settings);
+        window.draw(None);
+        let text = wait_for_text(&mut window, tr("archive-password-unsupported"));
+        assert!(!text.contains(tr("archive-password")));
+    }
 }

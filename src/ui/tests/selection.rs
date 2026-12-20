@@ -264,7 +264,8 @@ fn random_mode_requires_confirmation_to_clear_checks_and_blocks_new_checks() {
     window.time += 0.25;
     window.draw(Some(Key::Space));
     window.click(window.titlebar_icon("random").rect.center());
-    window.wait_for("Clear checks and enable random order?");
+    let prompt = tr("clear-checks-and-enable-random-order-confirm");
+    window.wait_for(prompt);
     assert_eq!(checked_sample_pages(&window), [1]);
     window.draw(Some(Key::Space));
     shift_navigation(&mut window, Key::ArrowRight);
@@ -275,8 +276,8 @@ fn random_mode_requires_confirmation_to_clear_checks_and_blocks_new_checks() {
     assert!(window.icon_has_stroke("random", Color32::from_rgb(166, 175, 180)));
 
     window.click(window.titlebar_icon("random").rect.center());
-    window.wait_for("Clear checks and enable random order?");
-    window.click(window.label_position("Clear checks and continue"));
+    window.wait_for(prompt);
+    window.click(window.label_position(tr("clear-checks-and-continue")));
     settle_checks(&mut window);
     assert!(window.draw(None).0.contains("Random order: On"));
     assert!(checked_sample_pages(&window).is_empty());

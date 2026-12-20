@@ -127,6 +127,14 @@ pub fn value_label(label: &str, value: &str) -> String {
     format("value-label", &[("label", tr(label)), ("value", value)])
 }
 
+pub(crate) fn seconds_suffix() -> String {
+    let unit = tr("seconds");
+    match current() {
+        Language::Korean | Language::Japanese => unit.to_owned(),
+        _ => format!(" {unit}"),
+    }
+}
+
 #[cfg(test)]
 pub(crate) fn test_tr(key: &str) -> &str {
     tr(message_id(key))

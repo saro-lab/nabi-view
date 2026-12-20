@@ -1,5 +1,9 @@
 use super::*;
 
+fn unsupported_image(path: &Path) -> String {
+    crate::i18n::format("unsupported-image", &[("path", &path.to_string_lossy())])
+}
+
 impl Viewer {
     pub fn new_window(&mut self, path: Option<&Path>) -> bool {
         if crate::app::is_mobile() {
@@ -113,7 +117,7 @@ impl Viewer {
             return true;
         }
         if !path.is_dir() && !media::is_supported(&path) && archive::target(&path).is_none() {
-            self.last_error = format!("Unsupported image: {}", path.display());
+            self.last_error = unsupported_image(&path);
             return false;
         } else if self.files.is_empty() && self.listing.is_none() {
             self.open(path);
@@ -161,7 +165,7 @@ impl Viewer {
         }
         let directory = path.is_dir();
         if !directory && !media::is_supported(&path) {
-            self.last_error = format!("Unsupported image: {}", path.display());
+            self.last_error = unsupported_image(&path);
             return;
         }
         let focused_path = if directory {

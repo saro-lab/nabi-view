@@ -719,7 +719,8 @@ fn escape_dismisses_overlays_without_closing_the_viewer() {
 
     window.draw(Some(Key::Space));
     window.click(window.titlebar_icon("random").rect.center());
-    window.wait_for("Clear checks and enable random order?");
+    let prompt = crate::i18n::tr("clear-checks-and-enable-random-order-confirm");
+    window.wait_for(prompt);
     window.draw(Some(Key::T));
     window.draw(Some(Key::D));
     assert!(!saved_viewer_settings(&window).flip_horizontal);
@@ -731,12 +732,7 @@ fn escape_dismisses_overlays_without_closing_the_viewer() {
             .iter()
             .any(|c| matches!(c, egui::ViewportCommand::Close))
     );
-    assert!(
-        !window
-            .draw(None)
-            .0
-            .contains("Clear checks and enable random order?")
-    );
+    assert!(!window.draw(None).0.contains(prompt));
     settle_checks(&mut window);
     assert_eq!(checked_sample_pages(&window), [1]);
 

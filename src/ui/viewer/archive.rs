@@ -235,7 +235,7 @@ impl Viewer {
             Ok(result) => result,
             Err(mpsc::TryRecvError::Empty) => return,
             Err(mpsc::TryRecvError::Disconnected) => {
-                Err(Error::Failed("The archive reader stopped.".into()))
+                Err(Error::Failed(tr("archive-reader-stopped").into()))
             }
         };
         let (source, start) = (std::mem::take(&mut job.source), job.start.take());
@@ -258,16 +258,12 @@ impl Viewer {
             #[cfg(any(target_os = "macos", target_os = "ios"))]
             Err(Error::EncryptedUnsupported) => {
                 self.leave_archive();
-                self.last_error = if crate::i18n::current() == crate::i18n::Language::Korean {
-                    "macOS와 iOS에서는 암호가 설정된 압축 파일을 열 수 없습니다.".into()
-                } else {
-                    Error::EncryptedUnsupported.to_string()
-                };
+                self.last_error = tr("archive-password-unsupported").into();
             }
             Err(Error::Cancelled) => {}
-            Err(error) => {
+            Err(Error::Failed(detail)) => {
                 self.leave_archive();
-                self.last_error = error.to_string();
+                self.last_error = format!("{} {detail}", tr("archive-open-failed"));
             }
         }
     }
@@ -294,9 +290,9 @@ impl Viewer {
             .and_then(|start| extracted.pages.iter().find(|page| page.inner == start))
             .map(|page| page.file.clone());
         if extracted.skipped > 0 {
-            self.last_error = format!(
-                "{} images in the archive could not be opened.",
-                extracted.skipped
+            self.last_error = crate::i18n::format(
+                "archive-images-skipped",
+                &[("count", &extracted.skipped.to_string())],
             );
         }
         self.archives.open = Some(Opened {

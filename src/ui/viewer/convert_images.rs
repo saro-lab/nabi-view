@@ -515,7 +515,7 @@ impl Dialog {
         let dest = self
             .destination
             .clone()
-            .ok_or("Select a destination folder")?;
+            .ok_or_else(|| tr("choose-move-folder"))?;
         #[cfg(not(any(target_os = "ios", target_os = "android")))]
         let needs_write = self.names.iter().any(|name| !name.conflict);
         #[cfg(all(target_os = "macos", not(test)))]

@@ -90,6 +90,8 @@ fn draw_button(
                 "spread"
             } else if name.starts_with("orientation") {
                 "orientation"
+            } else if name == "settings-back" {
+                "settings-close"
             } else {
                 name
             },
@@ -665,6 +667,15 @@ pub(super) fn paint(
             g.outline(&teeth);
             g.circle((0., 0.), 2.75);
         }
+        "settings-back" => {
+            let arrow = if crate::i18n::is_rtl() {
+                g.mirrored()
+            } else {
+                g
+            };
+            arrow.line((-8., 0.), (8., 0.));
+            arrow.arrowhead((-8., 0.), (-1.5, -6.5), (-1.5, 6.5));
+        }
         "close"
         | "workflow-close"
         | "convert-close"
@@ -846,7 +857,7 @@ mod tests {
             "check select-all clear-selection close-all trash move-history-clear move-history-remove",
             "undo-trash minimize zoom-in zoom-out slideshow random",
             "spread single spread-ltr spread-rtl spread-left spread-right pin menu settings",
-            "close workflow-close convert-close settings-close menu-close library-close",
+            "close workflow-close convert-close settings-close settings-back menu-close library-close",
             "move-close normalize-names-close close-window",
             "orientation-portrait orientation-landscape orientation-auto",
         ];

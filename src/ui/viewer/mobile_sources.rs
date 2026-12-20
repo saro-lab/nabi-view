@@ -122,7 +122,7 @@ impl Viewer {
             return;
         };
         if !path.starts_with(selection.directory()) {
-            self.last_error = "Invalid imported document path.".into();
+            self.last_error = tr("document-invalid-path").into();
             self.cancel_library_preview();
             return;
         }
