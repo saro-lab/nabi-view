@@ -158,13 +158,25 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--target", choices=TARGETS, required=True)
     parser.add_argument("--binary", type=Path, help="Built executable; defaults to the selected Cargo target's release binary")
+    parser.add_argument("--launch", action="store_true", help="Open the packaged Windows app after a successful build")
     args = parser.parse_args()
+    if args.launch and (os.name != "nt" or "-windows-" not in args.target):
+        parser.error("--launch requires a Windows host and target")
     try:
-        for path in package(args.target, args.binary):
-            print(path)
+        app, archive = package(args.target, args.binary)
+        print(app)
+        print(archive)
     except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError) as error:
         print(f"Packaging failed: {error}", file=sys.stderr)
         return 1
+    if args.launch:
+        executable = app / "nabi-view.exe"
+        print(f"Launching {executable}", flush=True)
+        try:
+            os.startfile(executable)
+        except OSError as error:
+            print(f"Launch failed: {error}", file=sys.stderr)
+            return 1
     return 0
 
 

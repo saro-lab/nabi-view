@@ -2,8 +2,8 @@
 setlocal EnableExtensions DisableDelayedExpansion
 call "%~dp0build\windows-env.bat"
 if errorlevel 1 exit /b %errorlevel%
-set "NABI_PAUSE="
-if "%~1"=="" set "NABI_PAUSE=1"
+set "NABI_LAUNCH="
+if "%~1"=="" set "NABI_LAUNCH=--launch"
 
 where rustc >nul 2>nul
 if errorlevel 1 goto shell
@@ -53,6 +53,9 @@ goto parse
 
 :native
 if not defined NABI_ACTION set "NABI_ACTION=full"
+set "NABI_MSVC_ARCH="
+if /i "%NABI_HOST%"=="x86_64-pc-windows-msvc" set "NABI_MSVC_ARCH=x64"
+if /i "%NABI_HOST%"=="aarch64-pc-windows-msvc" set "NABI_MSVC_ARCH=arm64"
 pushd "%~dp0"
 echo Host: %NABI_HOST%
 echo Target: %NABI_HOST%
@@ -68,14 +71,23 @@ if "%NABI_HOST:~0,7%"=="x86_64-" call :need nasm || goto failed
 if "%NABI_ACTION%"=="binary" goto compile
 :check_python
 call :find_python || goto failed
+echo Python: %NABI_PYTHON%
 cargo fetch --locked || goto failed
 if "%NABI_ACTION%"=="package-only" goto package
 :compile
+if defined NABI_MSVC_ARCH if not defined RUSTFLAGS if not defined CARGO_ENCODED_RUSTFLAGS if not defined CMAKE_TOOLCHAIN_FILE (
+    set "RUSTFLAGS=-C target-feature=+crt-static"
+    set "CMAKE_TOOLCHAIN_FILE=%~dp0build\windows-static-crt.cmake"
+)
 cargo build --locked --release --bin nabi-view --target %NABI_HOST% || goto failed
 if "%NABI_ACTION%"=="binary" goto binary_done
+if defined NABI_MSVC_ARCH (
+    powershell.exe -NoProfile -ExecutionPolicy Bypass -File build\windows-previews.ps1 -Architecture %NABI_MSVC_ARCH% || goto failed
+)
 :package
 %NABI_PYTHON% build\notices.py || goto failed
-%NABI_PYTHON% build\package-portable.py --target %NABI_HOST% || goto failed
+%NABI_PYTHON% build\package-portable.py --target %NABI_HOST% %NABI_LAUNCH% || goto failed
+echo Build complete.
 set "NABI_RESULT=0"
 goto done
 :binary_done
@@ -85,8 +97,11 @@ goto done
 
 :dry_run
 if not "%NABI_ACTION%"=="binary" echo   cargo fetch --locked
-if not "%NABI_ACTION%"=="package-only" echo   cargo build --locked --release --bin nabi-view --target %NABI_HOST%
+if "%NABI_ACTION%"=="package-only" goto dry_package
+echo   cargo build --locked --release --bin nabi-view --target %NABI_HOST%
 if "%NABI_ACTION%"=="binary" goto dry_run_done
+if defined NABI_MSVC_ARCH echo   powershell.exe -NoProfile -ExecutionPolicy Bypass -File build\windows-previews.ps1 -Architecture %NABI_MSVC_ARCH%
+:dry_package
 echo   python build\notices.py
 echo   python build\package-portable.py --target %NABI_HOST%
 echo Output: ^<Cargo target directory^>/package/%NABI_HOST%/
@@ -101,6 +116,7 @@ popd
 goto finish
 
 :shell
+if not defined PYTHON call :local_python
 set "NABI_SH=%ProgramFiles%\Git\bin\sh.exe"
 if exist "%NABI_SH%" goto run_shell
 set "NABI_SH=%LocalAppData%\Programs\Git\bin\sh.exe"
@@ -117,7 +133,7 @@ set "NABI_SH=sh.exe"
 set "NABI_RESULT=%errorlevel%"
 
 :finish
-if defined NABI_PAUSE pause
+if defined NABI_LAUNCH if not "%NABI_RESULT%"=="0" pause
 exit /b %NABI_RESULT%
 
 :need
@@ -128,6 +144,7 @@ exit /b 1
 
 :find_python
 if defined PYTHON (set NABI_PYTHON="%PYTHON%"& goto check_version)
+call :local_python && exit /b 0
 set "NABI_PYTHON=python"
 call :python_ok && exit /b 0
 set "NABI_PYTHON=py -3"
@@ -137,6 +154,16 @@ exit /b 1
 :check_version
 call :python_ok && exit /b 0
 echo Error: Python 3.9+ is required. 1>&2
+exit /b 1
+
+:local_python
+for /d %%D in ("%~dp0ai\runtime\python-*") do if exist "%%~fD\python.exe" (
+    set NABI_PYTHON="%%~fD\python.exe"
+    call :python_ok && (
+        set "PYTHON=%%~fD\python.exe"
+        exit /b 0
+    )
+)
 exit /b 1
 
 :python_ok

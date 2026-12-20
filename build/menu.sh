@@ -6,8 +6,9 @@ usage() {
 Usage: ./build.sh [TARGET] [ACTION] [OPTIONS]
        build.bat [TARGET] [ACTION] [OPTIONS]
 
-No arguments: choose a target and build steps; building starts immediately.
-With arguments: build directly (default: native --full). Never starts the app.
+build.bat without arguments: build, package and launch the native Windows app.
+build.sh without arguments: choose a target and build steps.
+With arguments: build directly (default: native --full) without launching the app.
 
 Actions (choose one):
   --full          Build + package; also create a DMG on macOS (default).

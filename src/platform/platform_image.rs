@@ -35,19 +35,16 @@ pub fn decode_scaled(
             }
         }
     }
-    thread_local! {
-        static WIC: (Com, Option<IWICImagingFactory>) = unsafe {
-            let initialized = CoInitializeEx(None, COINIT_MULTITHREADED).is_ok();
-            (
-                Com(initialized),
-                CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER).ok(),
-            )
-        };
-    }
-    let Some(factory) = WIC.with(|(_, factory)| factory.clone()) else {
-        return Ok(None);
-    };
     unsafe {
+        // Release COM objects and uninitialize before the decoding thread exits.
+        let _com = Com(CoInitializeEx(None, COINIT_MULTITHREADED).is_ok());
+        let Ok(factory) = CoCreateInstance::<_, IWICImagingFactory>(
+            &CLSID_WICImagingFactory,
+            None,
+            CLSCTX_INPROC_SERVER,
+        ) else {
+            return Ok(None);
+        };
         let name: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
         let Ok(decoder) = factory.CreateDecoderFromFilename(
             PCWSTR(name.as_ptr()),
