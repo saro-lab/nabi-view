@@ -2323,6 +2323,7 @@ fn new_display_preferences_round_trip_default_old_files_and_merge_independently(
     let second = isolated(root.path());
     let mut original = serde_json::to_value(Settings::default()).unwrap();
     for key in [
+        "controls_pinned",
         "show_videos",
         "open_tall_images_from_top",
         "sort_by",
@@ -2337,6 +2338,7 @@ fn new_display_preferences_round_trip_default_old_files_and_merge_independently(
         original.as_object_mut().unwrap().remove(key);
     }
     let old: Settings = serde_json::from_value(original).unwrap();
+    assert!(old.controls_pinned);
     assert!(!old.show_videos);
     assert!(old.open_tall_images_from_top);
     assert_eq!(old.sort_by, "natural");
@@ -2347,6 +2349,7 @@ fn new_display_preferences_round_trip_default_old_files_and_merge_independently(
     first.save(&old).unwrap();
     let mut a = first.load().unwrap();
     let mut b = second.load().unwrap();
+    a.controls_pinned = false;
     a.show_videos = true;
     a.open_tall_images_from_top = false;
     a.sort_by = "modified".into();
@@ -2360,6 +2363,7 @@ fn new_display_preferences_round_trip_default_old_files_and_merge_independently(
     b.disk_cache_mb = 512;
     second.save(&b).unwrap();
     let merged = first.load().unwrap();
+    assert!(!merged.controls_pinned);
     assert!(merged.show_videos);
     assert!(!merged.open_tall_images_from_top);
     assert_eq!(merged.sort_by, "modified");

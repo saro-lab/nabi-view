@@ -693,7 +693,7 @@ fn pending_navigation_keeps_the_last_painted_texture_and_geometry() {
         None,
         Err(String::new()),
     );
-    app.controls_pinned = false;
+    app.settings.controls_pinned = false;
     app.files = vec!["1.png".into(), "2.png".into(), "3.png".into()];
     let texture = |name: &str| {
         ctx.load_texture(
@@ -748,7 +748,7 @@ fn pending_navigation_keeps_the_last_painted_texture_and_geometry() {
     for _ in 0..6 {
         assert_eq!(draw(&mut app), original);
     }
-    app.controls_pinned = true;
+    app.settings.controls_pinned = true;
     let pinned = draw(&mut app);
     assert_eq!(pinned[0].0, original[0].0);
     assert!(
@@ -756,7 +756,7 @@ fn pending_navigation_keeps_the_last_painted_texture_and_geometry() {
         "Pinning chrome distorted the retained image"
     );
     assert!(pinned[0].1.height() < original[0].1.height());
-    app.controls_pinned = false;
+    app.settings.controls_pinned = false;
     assert_eq!(draw(&mut app), original);
     app.focus(2);
     let stale = texture("superseded");
@@ -1290,7 +1290,7 @@ fn idle_controls_repaint_only_to_finish_hiding() {
     use std::time::Duration;
 
     let (mut app, _) = bare_viewer();
-    app.controls_pinned = false;
+    app.settings.controls_pinned = false;
     let ctx = egui::Context::default();
     let frame = |app: &mut Viewer, time, events| {
         let input = egui::RawInput {

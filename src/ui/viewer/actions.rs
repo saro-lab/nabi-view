@@ -427,11 +427,12 @@ impl Viewer {
                 }
             }
             "chrome" => {
-                self.controls_pinned = !self.fixed_controls();
+                self.settings.controls_pinned = !self.fixed_controls();
                 self.controls_hide_at = Some(0.);
-                if !self.controls_pinned {
+                if !self.settings.controls_pinned {
                     self.inspector.close();
                 }
+                self.save();
             }
             "settings" => {
                 self.settings_open = !self.settings_open;

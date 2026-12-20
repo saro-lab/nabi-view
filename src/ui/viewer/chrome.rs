@@ -104,7 +104,7 @@ impl Viewer {
         if crate::app::is_mobile() {
             !self.fullscreen
         } else {
-            self.controls_pinned || self.inspector.open
+            self.settings.controls_pinned || self.inspector.open
         }
     }
 

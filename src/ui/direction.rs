@@ -47,7 +47,7 @@ pub fn horizontal<R>(
 
 pub fn window_header(ui: &mut egui::Ui, content: impl FnOnce(&mut egui::Ui)) {
     #[cfg(target_os = "macos")]
-    if !crate::app::is_mobile() && !ui.input(|i| i.viewport().fullscreen == Some(true)) {
+    if !crate::app::is_mobile() {
         let screen = ui.ctx().viewport_rect();
         let mut rect = ui.available_rect_before_wrap();
         let (inset, height) = crate::platform::mac_open::traffic_light_layout(ui.ctx());

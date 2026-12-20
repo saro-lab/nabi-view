@@ -23,6 +23,9 @@ fn default_sort_by() -> String {
 fn default_checker() -> bool {
     true
 }
+fn default_controls_pinned() -> bool {
+    true
+}
 fn default_open_tall_images_from_top() -> bool {
     true
 }
@@ -252,6 +255,8 @@ pub struct Settings {
     pub flip_vertical: bool,
     #[serde(default)]
     pub rotation_quarter_turns: u8,
+    #[serde(default = "default_controls_pinned")]
+    pub controls_pinned: bool,
     #[serde(default)]
     pub show_thumbnails: bool,
     #[serde(default)]
@@ -344,6 +349,7 @@ impl Default for Settings {
             flip_horizontal: false,
             flip_vertical: false,
             rotation_quarter_turns: 0,
+            controls_pinned: default_controls_pinned(),
             show_thumbnails: false,
             show_videos: false,
             view_mode: "fit".into(),
@@ -850,6 +856,7 @@ impl Settings {
             flip_horizontal,
             flip_vertical,
             rotation_quarter_turns,
+            controls_pinned,
             show_thumbnails,
             show_videos,
             view_mode,

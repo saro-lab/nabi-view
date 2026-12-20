@@ -51,6 +51,13 @@ fn compact_headers_avoid_native_buttons_independently_of_app_language() {
             check_header(&mut window, "open", Some("library-close"));
             window.draw(Some(Key::Escape));
             check_header(&mut window, "menu", None);
+            window.draw(Some(Key::F));
+            assert!(
+                window
+                    .viewport_commands
+                    .contains(&egui::ViewportCommand::Fullscreen(true))
+            );
+            check_header(&mut window, "menu", None);
             window.open_settings();
             check_header(&mut window, "settings", Some("settings-close"));
         }

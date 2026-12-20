@@ -86,7 +86,7 @@ impl Viewer {
                 "window-maximized"
             })
             .to_owned(),
-            "chrome" => toggle("pin-controls", self.controls_pinned),
+            "chrome" => toggle("pin-controls", self.settings.controls_pinned),
             "metadata" => toggle("image-metadata", self.inspector.open),
             "remember" => toggle("remember-recent-items", self.settings.remember_recent),
             "select-all" | "check" | "check-prev" | "check-next"

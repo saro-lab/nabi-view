@@ -55,6 +55,49 @@ fn cursor_uses_the_configured_tenth_second_delay() {
 }
 
 #[test]
+fn toolbar_pin_survives_restart_without_saving_temporary_visibility() {
+    let mut window = TestWindow::sample();
+    let restart = |window: &mut TestWindow| {
+        window.app.on_exit();
+        window.ctx = egui::Context::default();
+        window.app = Viewer::new(
+            &CreationContext::_new_kittest(window.ctx.clone()),
+            Some(
+                window
+                    ._images
+                    .as_ref()
+                    .unwrap()
+                    .path()
+                    .join("01 Alpine Light.png"),
+            ),
+            Ok(Store::in_directories(
+                window._storage.path().join("config"),
+                window._storage.path().join("state"),
+            )),
+        );
+        window.wait_for("");
+    };
+    window.wait_for("(1/5)");
+    window.click(window.titlebar_icon("pin").rect.center());
+    window.pointer(500., 300.);
+    window.draw(Some(Key::F));
+    window.draw(Some(Key::Tab));
+    window.wait_for("314159");
+    assert!(window.titlebar_visible());
+    restart(&mut window);
+    assert!(!window.titlebar_visible());
+    assert_eq!(window.photo_rects().0, window.ctx.viewport_rect());
+
+    window.draw(Some(Key::H));
+    restart(&mut window);
+    assert!(window.titlebar_visible());
+    assert_eq!(
+        window.photo_rects().0.top(),
+        super::super::viewer::top_bar_height(&window.ctx)
+    );
+}
+
+#[test]
 fn immersive_controls_overlay_the_image_and_hide_after_pointer_leaves() {
     let mut window = TestWindow::sample();
     window.wait_for("01 Alpine Light.png");
