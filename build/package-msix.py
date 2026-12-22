@@ -4,7 +4,7 @@ import argparse
 import hashlib
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 import re
 import shutil
 import struct
@@ -22,6 +22,7 @@ NS = {
     "com": "http://schemas.microsoft.com/appx/manifest/com/windows10",
 }
 TARGETS = {"x64": "x86_64-pc-windows-msvc", "arm64": "aarch64-pc-windows-msvc"}
+ICON_SIZES = (16, 20, 24, 30, 32, 36, 40, 48, 60, 64, 72, 80, 96, 256)
 for prefix, uri in NS.items():
     ET.register_namespace(prefix, uri)
 
@@ -109,11 +110,53 @@ def manifest(identity, version, arch):
     return ET.ElementTree(package)
 
 
-def index_display_names(stage, development):
+def app_icon_frames(ico):
+    if len(ico) < 6 or ico[:4] != b"\x00\x00\x01\x00":
+        raise ValueError("Invalid Windows app icon")
+    count = struct.unpack_from("<H", ico, 4)[0]
+    directory_end = 6 + 16 * count
+    if directory_end > len(ico):
+        raise ValueError("Truncated Windows icon directory")
+    frames = {}
+    for width, height, length, offset in struct.iter_unpack("<BB6xII", ico[6:directory_end]):
+        size = width or 256
+        if size not in ICON_SIZES:
+            continue
+        png = ico[offset:offset + length]
+        if (height != width or offset < directory_end or len(png) != length or length < 33
+                or not png.startswith(b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR")
+                or struct.unpack_from(">IIBB", png, 16) != (size, size, 8, 6)):
+            raise ValueError(f"Expected a {size}x{size} RGBA PNG in nabi-icon.ico")
+        frames[size] = png
+    missing = sorted(set(ICON_SIZES) - frames.keys())
+    if missing:
+        raise ValueError(f"Missing MSIX icon sizes in nabi-icon.ico: {missing}")
+    return frames
+
+
+def verify_icon_index(dump, assets):
+    indexed = set()
+    for resource in ET.parse(dump).iterfind(".//{*}NamedResource"):
+        if resource.get("name", "").lower() == "square44x44logo.png":
+            indexed.update(PureWindowsPath(value.text) for value in resource.findall("{*}Candidate/{*}Value")
+                           if value.text)
+    for icon in assets.glob("Square44x44Logo*.png"):
+        if PureWindowsPath("Assets", icon.name) not in indexed:
+            raise ValueError(f"Missing Square44x44Logo candidate in resources.pri: {icon.name}")
+
+
+def index_resources(stage, development):
     makepri = str(sdk_tool("makepri.exe"))
     with tempfile.TemporaryDirectory() as temp:
         work = Path(temp)
         resources = work / "resources"
+        assets = resources / "Assets"
+        shutil.copytree(ROOT / "platforms/windows/Assets", assets)
+        frames = app_icon_frames((ROOT / "platforms/windows/nabi-icon.ico").read_bytes())
+        # Windows needs both unplated variants even when the artwork is identical.
+        for size, png in frames.items():
+            for suffix in ("", "_altform-unplated", "_altform-lightunplated"):
+                (assets / f"Square44x44Logo.targetsize-{size}{suffix}.png").write_bytes(png)
         for entry in json.loads((ROOT / "locales/manifest.json").read_text(encoding="utf-8")):
             locale = entry["code"]
             catalog = json.loads((ROOT / "locales" / f"{locale}.json").read_text(encoding="utf-8"))
@@ -130,8 +173,13 @@ def index_display_names(stage, development):
             for packaging in parent.findall("packaging"):
                 parent.remove(packaging)
         tree.write(config, encoding="utf-8", xml_declaration=True)
+        pri = stage / "resources.pri"
         subprocess.run([makepri, "new", "/pr", resources, "/cf", config, "/mn", stage / "AppxManifest.xml",
-                        "/of", stage / "resources.pri", "/o"], check=True)
+                        "/of", pri, "/o"], check=True)
+        dump = work / "resources.pri.xml"
+        subprocess.run([makepri, "dump", "/if", pri, "/of", dump, "/dt", "detailed", "/o"], check=True)
+        verify_icon_index(dump, assets)
+        shutil.copytree(assets, stage / "Assets")
 
 
 def sdk_tool(name):
@@ -165,14 +213,16 @@ def validate_binary(binary, arch):
         raise ValueError("Dynamic Visual C++ runtime detected; rebuild with -C target-feature=+crt-static")
 
 
-def main():
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     identity_args = parser.add_mutually_exclusive_group(required=True)
     identity_args.add_argument("--identity", type=Path)
     identity_args.add_argument("--development", action="store_true")
-    parser.add_argument("--arch", choices=TARGETS, default="x64")
+    parser.add_argument("--arch", choices=["both", *TARGETS])
     parser.add_argument("--version", help="Four-part Store version; defaults to Cargo version + .0")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
+    arch = args.arch or ("x64" if args.development else "both")
+    architectures = list(TARGETS) if arch == "both" else [arch]
     identity = ({"name": "NabiView.Development", "publisher": "CN=NabiView Development",
                  "publisher_display_name": "NabiView Development", "display_name": "NABI View Dev"}
                 if args.development else json.loads(args.identity.read_text(encoding="utf-8-sig")))
@@ -182,36 +232,35 @@ def main():
     version = args.version or next(p["version"] for p in metadata["packages"] if p["name"] == "nabi-view") + ".0"
     validate_version(version)
     target = Path(metadata["target_directory"]).resolve()
-    binary = target / TARGETS[args.arch] / "release/nabi-view.exe"
-    validate_binary(binary, args.arch)
     notices = ROOT / "target/notices/THIRD_PARTY_NOTICES.txt"
     if not notices.is_file():
         raise ValueError("Run build/notices.py before packaging")
     makeappx = sdk_tool("makeappx.exe")
     output = target / "msix" / ("development" if args.development else "store")
     output.mkdir(parents=True, exist_ok=True)
-    stage = Path(tempfile.mkdtemp(prefix="package-", dir=output))
-    shutil.copy2(binary, stage / "nabi-view.exe")
-    (stage / "previews").mkdir()
-    for name in ("nabi_preview.dll", "nabi-shell-preview.dll"):
-        library = target / TARGETS[args.arch] / "release" / name
-        validate_binary(library, args.arch)
-        shutil.copy2(library, stage / "previews" / name)
-    shutil.copytree(ROOT / "platforms/windows/Assets", stage / "Assets")
-    shutil.copy2(notices, stage / notices.name)
-    for name in ("LICENSE", "THIRD_PARTY.md"):
-        shutil.copy2(ROOT / name, stage / name)
-    manifest(identity, version, args.arch).write(stage / "AppxManifest.xml", encoding="utf-8", xml_declaration=True)
-    index_display_names(stage, args.development)
-    destination = output / f"{identity['name']}_{version}_{args.arch}.msix"
-    packed = stage.with_suffix(".msix")
-    subprocess.run([str(makeappx), "pack", "/d", str(stage), "/p", str(packed), "/o"], check=True)
-    packed.replace(destination)
-    digest = hashlib.sha256(destination.read_bytes()).hexdigest()
-    destination.with_suffix(".msix.sha256").write_text(f"{digest}  {destination.name}\n", encoding="utf-8")
-    print(f"MSIX: {destination}\nUnpacked: {stage}\nSHA256: {digest}")
+    with tempfile.TemporaryDirectory(dir=output) as temp:
+        for arch in architectures:
+            stage = Path(temp) / arch
+            (stage / "previews").mkdir(parents=True)
+            for name in ("nabi-view.exe", "nabi_preview.dll", "nabi-shell-preview.dll"):
+                folder = stage if name.endswith(".exe") else stage / "previews"
+                shutil.copy2(target / TARGETS[arch] / "release" / name, folder / name)
+                validate_binary(folder / name, arch)
+            shutil.copy2(notices, stage / notices.name)
+            for name in ("LICENSE", "THIRD_PARTY.md"):
+                shutil.copy2(ROOT / name, stage / name)
+            manifest(identity, version, arch).write(stage / "AppxManifest.xml", encoding="utf-8", xml_declaration=True)
+            index_resources(stage, args.development)
+            packed = stage.parent / f"{identity['name']}_{version}_{arch}.msix"
+            subprocess.run([str(makeappx), "pack", "/d", str(stage), "/p", str(packed), "/o"], check=True)
+            digest = hashlib.sha256(packed.read_bytes()).hexdigest()
+            packed.with_suffix(".msix.sha256").write_text(f"{digest}  {packed.name}\n", encoding="utf-8")
+        for file in sorted(Path(temp).glob("*.msix*")):
+            file.replace(output / file.name)
+            if file.suffix == ".msix":
+                print(f"MSIX: {output / file.name}")
     print("DEVELOPMENT IDENTITY: not for Store upload. Unsigned; sign/trust for local installation."
-          if args.development else "Unsigned Store package: submit using the matching Partner Center identity.")
+          if args.development else "Submit x64 and arm64 MSIX files together under the same Partner Center identity.")
 
 
 if __name__ == "__main__":

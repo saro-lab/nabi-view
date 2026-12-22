@@ -95,7 +95,7 @@
                 PRODUCT_NAME = "NABI View";
                 EXECUTABLE_NAME = "nabi-view";
                 PRODUCT_BUNDLE_IDENTIFIER = saro.nabi.view;
-                MARKETING_VERSION = 1.4.4;
+                MARKETING_VERSION = 1.4.5;
                 CURRENT_PROJECT_VERSION = 10;
                 ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
                 ALWAYS_SEARCH_USER_PATHS = NO;
@@ -120,7 +120,7 @@
                 PRODUCT_NAME = "NABI View";
                 EXECUTABLE_NAME = "nabi-view";
                 PRODUCT_BUNDLE_IDENTIFIER = saro.nabi.view;
-                MARKETING_VERSION = 1.4.4;
+                MARKETING_VERSION = 1.4.5;
                 CURRENT_PROJECT_VERSION = 10;
                 ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
                 ALWAYS_SEARCH_USER_PATHS = NO;
